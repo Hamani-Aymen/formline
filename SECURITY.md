@@ -6,9 +6,9 @@ Formline is an MVP. Report vulnerabilities privately. Do not open a public issue
 
 ## How to report
 
-If GitHub Private Vulnerability Reporting is enabled for `Hamani-Aymen/formline`, use that channel.
+Use GitHub Private Vulnerability Reporting for `Hamani-Aymen/formline`.
 
-If it is not enabled, the reporting contact is pending owner approval. Do not invent or publish an email address in this file.
+Do not publish an email address in this file. Enabling Private Vulnerability Reporting is an owner GitHub setting.
 
 ## Demo account
 

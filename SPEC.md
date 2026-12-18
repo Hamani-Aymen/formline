@@ -196,21 +196,21 @@ Dependabot must ignore Prisma 8 major upgrades.
 - Angular sends `X-Formline-Request: 1` on mutating API calls
 - No state change on GET
 - Login rate limit: 10 failed attempts per 15 minutes per IP. Successful logins do not count
+- Account-level login throttle: 10 failed attempts per 15 minutes per `(IP, normalized email)`. This prevents one client from locking `demo@formline.app` for every other visitor
 - Register rate limit: 5 attempts per hour per IP
 - Rate-limit counters live in process memory. This matches one container. A restart clears counters
+- Express `trust proxy` is configured from `TRUST_PROXY_HOPS`. Production default: `1`. Local default: `false`. Verify live `X-Forwarded-For` behavior during the Milestone 4 Render deploy
 - JSON body limit: 100kb on auth routes
 - `helmet` enabled, including a CSP that works with the built Angular app
 - API errors never return stack traces
 - Logs never contain passwords, cookies, session tokens, or raw session ids
 
-## 10. Unresolved decisions
+## 10. Resolved operational decisions
 
-These stay unresolved until the owner decides. Do not invent values.
-
-- Exact Render `trust proxy` hop count. Verify the live topology, including spoofed `X-Forwarded-For`, before locking it
-- Account-level login throttling threshold, separate from the IP limits
-- Security disclosure contact if GitHub Private Vulnerability Reporting is not enabled
-- Whether GitHub branch protection on `main` and Private Vulnerability Reporting are already enabled
+- Render `trust proxy`: `TRUST_PROXY_HOPS`, default `1` in production and `false` locally. Confirm live `X-Forwarded-For` behavior during the Milestone 4 Render deploy
+- Account-level login throttling: 10 failed attempts per 15 minutes per `(IP, normalized email)`, stored in process memory
+- Security contact: GitHub Private Vulnerability Reporting only. No email address in [SECURITY.md](SECURITY.md)
+- GitHub Private Vulnerability Reporting and branch protection on `main` are owner settings. They do not block Milestone 1
 
 ## 11. Milestone 1 verification
 

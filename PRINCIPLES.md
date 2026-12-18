@@ -1,7 +1,5 @@
 # Formline principles
 
-Copy this into the new repo.
-
 **Principle:** From day one, the repository enforces the rules. Do not rely on the next agent, or the next review, to remember them.
 
 1. **Repo is law.** Chat, memory, and other models are input. Code, tests, and locked docs decide.
