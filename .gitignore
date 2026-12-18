@@ -1,0 +1,27 @@
+# Dependencies
+node_modules/
+
+# Environment and secrets
+.env
+.env.*
+!.env.example
+
+# Build and caches
+dist/
+build/
+coverage/
+.angular/
+*.tsbuildinfo
+
+# Logs and local databases
+*.log
+*.sqlite
+*.sqlite-journal
+*.db
+
+# OS and editor
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/settings.json
