@@ -1,0 +1,217 @@
+# Formline — Master Project Specification
+
+## 1. Context and goal
+
+Build a working, client-ready MVP of **Formline**, a simplified, document-style SaaS form builder inspired by Tally ([tally.so](https://tally.so)).
+
+- **Audience / review bar:** Delivered as a live SaaS product. A reviewer can open the live URL, sign in, create and publish a form, fill it out as a respondent, inspect the responses, and read the GitHub repo plus AI session logs.
+- **Minimum required:** User login, form creation, and hosted live online.
+- **Explicitly out of scope:** Payments, subscriptions, pricing plans, billing, teams/orgs.
+- **Working model:** AI coding agents write the implementation under strict engineering rules. The human engineer sets tasks, reviews every diff, owns database migrations, and makes all git commits manually.
+
+Owner-approved decisions in this file override the original brief where they differ. Those overrides are listed in [Locked decisions](#9-locked-decisions).
+
+## 2. Locked tech stack and architecture
+
+- **Repo:** `https://github.com/Hamani-Aymen/formline` (public, MIT license).
+- **Backend (`/server`):** Node.js 26.15.1, TypeScript (`strict: true`, no `any`), Express 5.3.0, PostgreSQL 16, Prisma ORM 7.10.1, Zod for all request validation, Argon2id, server-side sessions in `httpOnly` cookies, `cookie-parser`, `helmet`, `cors`, `express-rate-limit`, Vitest + Supertest.
+- **Frontend (`/client`):** Angular 22.3.4 standalone components and signals, TypeScript 6.0.3, Tailwind CSS. Built into static assets and served by Express in production so the entire app deploys as **one container**.
+- **Infra and deployment:** Multi-stage `Dockerfile` based on `node:26.15.1-bookworm-slim`, `docker-compose.yml` (local Postgres 16 + app), `.env.example`, `render.yaml` (Render Blueprint: Docker Web Service + Managed PostgreSQL), GitHub Actions CI (`.github/workflows/ci.yml`: typecheck, lint, build, API tests).
+
+Exact package pins, Prisma 7 setup, and security defaults are in [Locked decisions](#9-locked-decisions).
+
+## 3. Agent rules
+
+See [AGENTS.md](AGENTS.md) and [PRINCIPLES.md](PRINCIPLES.md).
+
+- Strict TypeScript everywhere (`strict: true`, no `any`, no suppressed errors).
+- Never run `git commit`, `git push`, or production database migrations automatically. Present diffs for manual human review and commit.
+- Validate every API payload with Zod and enforce user ownership on every protected form/response route (`403`/`404` for non-owners).
+- Keep UI minimal, fast, and Tally-inspired: white canvas, crisp typography, generous whitespace, subtle borders, zero clutter.
+- Work one milestone at a time. Verify typecheck, lint, build, and tests before finishing each milestone. Do not claim a check passed unless that run was actually seen.
+
+## 4. Data model
+
+IDs use Prisma `uuid(7)`.
+
+- `User`: `id`, `email` (unique, stored trimmed and lowercased), `name`, `passwordHash`, `createdAt`
+- `Session`: `id`, `userId` (FK → User, cascade), `tokenHash` (unique SHA-256 of the bearer token), `createdAt`, `lastSeenAt`, `expiresAt`
+- `Form`: `id`, `userId` (FK → User, cascade), `title`, `description?`, `slug`, `status` (`DRAFT` | `PUBLISHED`), `thankYouMessage`, `createdAt`, `updatedAt`
+  - Unique `(userId, slug)`
+- `FormField`: `id`, `formId` (FK → Form, cascade), `type` (`SHORT_TEXT` | `LONG_TEXT` | `EMAIL` | `NUMBER` | `MULTIPLE_CHOICE` | `CHECKBOXES` | `DROPDOWN` | `RATING` | `HEADING`), `label`, `placeholder?`, `required` (boolean), `options` (Json?, `string[]` for choice/dropdown fields), `order` (Int)
+- `Submission`: `id`, `formId` (FK → Form, cascade), `answers` (Json, keyed by `fieldId`), `submittedAt`, `seedKey?` (unique per form when present)
+
+The full schema is created in Milestone 1 because the Milestone 1 seed creates users, sessions, forms, fields, and submissions.
+
+## 5. Feature requirements
+
+### Milestone 1 — Foundation, auth, seed and CI
+
+- Scaffold `/server`, `/client`, `AGENTS.md`, `Dockerfile`, `docker-compose.yml`, `.env.example`, `render.yaml`, `.github/workflows/ci.yml`, `session-logs/.gitkeep`.
+- Auth endpoints: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, plus `GET /api/health` (checks DB connectivity).
+- Idempotent seed (`server/prisma/seed.ts`): creates demo account `demo@formline.app` / `FormlineDemo2026!` with **2 realistic published forms**:
+  1. _Product Feedback Survey_ (slug `product-feedback-survey`, 6 varied sample submissions)
+  2. _Beta Waitlist_ (slug `beta-waitlist`, 4 sample submissions)
+- Frontend: Clean Login and Register pages. Register shows **At least 15 characters**. Login has a 1-click **"Use Demo Account"** button that prefills the demo credentials and does not auto-login. Protected `/dashboard` shell with Logout.
+- API tests for health, register/login/me/logout, and the Milestone 1 security checks in [docs/ai/M1-verification.md](docs/ai/M1-verification.md).
+- Public form filling is out of scope for Milestone 1.
+
+### Milestone 2 — Form builder and forms API
+
+- Forms CRUD API (all authenticated and owner-scoped):
+  - `GET /api/forms` (list user's forms with response counts)
+  - `POST /api/forms` (create blank form with unique slug)
+  - `GET /api/forms/:id` (get form + ordered fields)
+  - `PUT /api/forms/:id` (update title, description, thankYouMessage, status, and full ordered fields list atomically)
+  - `POST /api/forms/:id/duplicate` (clone form + fields as DRAFT)
+  - `DELETE /api/forms/:id` (delete form + cascade)
+- Frontend Builder (`/forms/:id/edit`):
+  - Minimal Notion/Tally document canvas: inline editable form title and description.
+  - Add blocks via `+ Add block` button or `/` slash-command menu (all 9 field types).
+  - Per-block controls: inline label, placeholder, options editor (for choice/checkbox/dropdown), Required toggle, up/down or drag-and-drop reorder, duplicate, delete.
+  - Editable Thank You message at the bottom.
+  - Top bar: Save status indicator, **Preview** modal/mode, **Publish / Unpublish** toggle, and **Copy public link** button once published.
+- API tests for full Forms CRUD and ownership isolation (User B cannot read, edit, or delete User A's forms).
+
+### Milestone 3 — Public form submission, dashboard and responses
+
+- Public API (no auth required, rate-limited):
+  - `GET /api/public/forms/:slug` (returns published form + ordered fields; `404` if draft or missing)
+  - `POST /api/public/forms/:slug/submissions` (validates required fields, email/number/option types against the form's schema on the server, stores submission)
+- Responses API (authenticated and owner-scoped):
+  - `GET /api/forms/:id/submissions` (paginated/ordered list)
+  - `GET /api/forms/:id/submissions/export.csv` (RFC-4180 CSV download with field labels as headers)
+- Frontend:
+  - **Public Form Page (`/f/:slug`):** Clean, centered, mobile-responsive form with inline validation errors, loading state on submit, custom Thank You screen, and subtle "Built with Formline" footer.
+  - **Dashboard (`/dashboard`):** Form cards/list showing title, Draft/Published badge, response count, last updated, "+ New Form" button, quick Edit / Responses / Copy Link / Duplicate / Delete actions.
+  - **Responses Page (`/forms/:id/responses`):** Summary stats (total responses, last submitted), clean responses table, empty state with Copy Link CTA, and **Export CSV** button.
+- API tests for public submission validation (missing required, invalid email, draft rejection), CSV export, and ownership checks.
+
+### Milestone 4 — Polish, docs and production deploy
+
+- Polish empty states, loading skeletons, toast notifications, 404 page, and mobile responsiveness.
+- Run seed safely on startup or via deploy release command so the demo account is always ready on live hosting.
+- Write `README.md`: live demo link and credentials, product overview, architecture, local Docker run instructions, testing instructions, and link to `session-logs/`.
+- Deploy live on **Render** using `render.yaml` and verify every flow on the live HTTPS URL.
+
+## 6. Delivery checklist
+
+1. **Live hosted URL** and demo credentials (`demo@formline.app` / `FormlineDemo2026!`).
+2. **Public GitHub repo:** `https://github.com/Hamani-Aymen/formline`.
+3. **AI agent session logs:** sanitized, owner-reviewed exports in `session-logs/` (`01-foundation-auth.md` → `04-polish-deploy.md`).
+4. **Short written description:** What Formline is, how it works, which features were chosen and why, and what would be built next (conditional logic, custom themes, webhooks/email notifications, file uploads, team workspaces).
+
+## 7. Seed contract
+
+- Seed runs in one transaction.
+- Natural keys:
+  - Demo user: normalized email `demo@formline.app`
+  - Forms: `(userId, slug)` with slugs `product-feedback-survey` and `beta-waitlist`
+  - Submissions: `seedKey` unique per form
+- Reseed resets the demo password hash, restores the two canonical forms, and restores the 6 + 4 canonical submissions.
+- Reseed deletes extra demo-owned forms and submissions so the public demo stays canonical.
+- Seed may touch only demo-owned fixture data. Non-demo users and their records stay unchanged.
+- Milestone 4 may run this seed on deploy. It must remain demo-only.
+
+## 8. Demo account rules
+
+The demo credentials are public sandbox credentials. See [SECURITY.md](SECURITY.md).
+
+- The demo user is a normal form owner, not an administrator.
+- Visitors share one demo account and the same demo data.
+- The demo user can use the product within its own forms.
+- The demo user cannot change its email, change its password, or delete itself.
+- The demo user cannot read or modify another user's data.
+- **Use Demo Account** prefills credentials. It does not sign the user in automatically.
+
+## 9. Locked decisions
+
+### Versions
+
+Pin exact versions. Do not use ranges. Do not install Prisma 8 release candidates.
+
+- Node.js `26.15.1`
+- Angular `22.3.4`
+- TypeScript `6.0.3`
+- Express `5.3.0`
+- `prisma` `7.10.1`
+- `@prisma/client` `7.10.1`
+- `@prisma/adapter-pg` `7.10.1`
+- `pg` `8.23.1`
+- `@types/pg` `8.23.1`
+- `argon2` `0.45.3`
+- `dotenv` `18.0.10` if dotenv is used
+- PostgreSQL `16`
+- Docker base image `node:26.15.1-bookworm-slim`
+
+Record the image digest in Milestone 1 after the owner pulls the image. If Node 26 fails on Render with native addons or Prisma, stop and ask the owner before changing the runtime pin.
+
+Dependabot must ignore Prisma 8 major upgrades.
+
+### Prisma 7
+
+- PostgreSQL uses the driver adapter: `@prisma/adapter-pg` and `pg`
+- Server package is ESM (`"type": "module"`)
+- Config file: `server/prisma7.config.ts`
+- Config import for this Prisma 7-only repo: `prisma/config`
+- Milestone 1 must confirm `npx prisma generate` loads `prisma7.config.ts`. If it does not, stop and ask
+- Generated client output: `server/generated/prisma`
+- Construct `PrismaClient` with `PrismaPg`. Bare `new PrismaClient()` is invalid
+
+### Passwords
+
+- Minimum 15 characters, maximum 128 characters
+- No composition rules
+- Normalize with Unicode NFC before length check, blocklist check, hashing, and verification
+- Count length in Unicode code points after NFC
+- Compare the whole password against a local common-password blocklist
+- Ordinary users cannot register or change to `FormlineDemo2026!`
+- Hash with Argon2id using the `argon2` package
+- Baseline parameters: memory 19456 KiB, time cost 2, parallelism 1, then benchmark on the deploy host
+- If the email is unknown at login, still run a dummy Argon2 verify
+- Milestone 1 must prove `argon2@0.45.3` installs and hashes on Node 26.15.1 in local development and in the Docker image
+
+### Sessions
+
+- Opaque server-side sessions stored in Postgres
+- Bearer token: CSPRNG, 32 bytes
+- Store only the SHA-256 hash of the token
+- Row id uses `uuid(7)` and is never the bearer token
+- Issue a new session token on login
+- Logout deletes that session and clears the cookie
+- Absolute lifetime: 7 days
+- Idle timeout: 24 hours, never beyond the absolute lifetime
+- Update `lastSeenAt` only when the stored value is older than 5 minutes
+- Production cookie name: `__Host-formline_session`
+  - `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`
+- Local HTTP cookie name: `formline_session`
+  - `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Secure`
+- No tokens in `localStorage`
+
+### Request security
+
+- Production serves Angular and Express from one origin. Do not enable credentialed CORS in production
+- Local Angular dev origin is allowlisted with credentials
+- State-changing requests require a matching `Origin`. Missing or `null` `Origin` is rejected
+- Angular sends `X-Formline-Request: 1` on mutating API calls
+- No state change on GET
+- Login rate limit: 10 failed attempts per 15 minutes per IP. Successful logins do not count
+- Register rate limit: 5 attempts per hour per IP
+- Rate-limit counters live in process memory. This matches one container. A restart clears counters
+- JSON body limit: 100kb on auth routes
+- `helmet` enabled, including a CSP that works with the built Angular app
+- API errors never return stack traces
+- Logs never contain passwords, cookies, session tokens, or raw session ids
+
+## 10. Unresolved decisions
+
+These stay unresolved until the owner decides. Do not invent values.
+
+- Exact Render `trust proxy` hop count. Verify the live topology, including spoofed `X-Forwarded-For`, before locking it
+- Account-level login throttling threshold, separate from the IP limits
+- Security disclosure contact if GitHub Private Vulnerability Reporting is not enabled
+- Whether GitHub branch protection on `main` and Private Vulnerability Reporting are already enabled
+
+## 11. Milestone 1 verification
+
+See [docs/ai/M1-verification.md](docs/ai/M1-verification.md). Actual results and PASS/FAIL stay empty until the owner runs the checks.
