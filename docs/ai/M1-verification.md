@@ -14,6 +14,7 @@ Milestone 1 scope: foundation, auth, seed, CI, login/register, demo credential p
 | Login                        | Valid credentials create a new session and set the cookie                                                     |               |          |           |
 | Unknown email                | Login returns a generic error and still performs a dummy hash                                                 |               |          |           |
 | Failed login limit           | 10 failed logins / 15 minutes / IP are limited; successful logins do not count                                |               |          |           |
+| Account login throttle       | 10 failed logins / 15 minutes / `(IP, normalized email)` are limited; another IP can still sign in as demo    |               |          |           |
 | Register limit               | 5 registrations / hour / IP are limited                                                                       |               |          |           |
 | Current user                 | `GET /api/auth/me` returns the signed-in user                                                                 |               |          |           |
 | Unauthenticated              | Protected routes reject missing sessions                                                                      |               |          |           |
@@ -59,4 +60,4 @@ Milestone 1 commands will be added here when the scaffold exists. Until then, ty
 
 ## What these checks cannot see
 
-API tests do not prove the live Render proxy topology, GitHub branch protection, or Private Vulnerability Reporting. Those remain owner checks.
+API tests do not prove live Render `X-Forwarded-For` behavior, GitHub branch protection, or Private Vulnerability Reporting. Those remain owner checks. Confirm `TRUST_PROXY_HOPS` on the live deploy in Milestone 4.
