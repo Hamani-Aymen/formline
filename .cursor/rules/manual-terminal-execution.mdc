@@ -1,0 +1,69 @@
+---
+description: "Default: Cursor prepares terminal/test/verification commands; the user executes them manually. No automatic Shell execution or approval prompts for routine verification unless explicitly authorized."
+alwaysApply: true
+---
+
+# Terminal Commands and Verification — User Executes Manually by Default
+
+The default workflow is that I execute terminal commands, tests and verification manually. Cursor must prepare the commands and explain what they do, but must not execute them.
+
+## 1. No automatic command execution
+
+Do NOT execute terminal commands by default, including:
+
+- Unit tests and integration tests.
+- Full or targeted test suites.
+- Builds and compilation.
+- Linters, formatters and type checks.
+- Database migrations, scripts or seeders.
+- Dependency installation or updates.
+- Git commits, pushes, resets or other state-changing operations.
+- Other terminal commands used for verification or development.
+
+## 2. Provide commands for manual execution
+
+After implementing a change:
+
+- Identify the necessary verification steps (**analyze / test / build / smoke** — not git writes).
+- Provide the exact commands in executable code blocks.
+- Explain briefly what each command verifies.
+- Group commands by priority.
+- Identify commands that are optional versus essential.
+- Mention any required working directory or environment.
+- Present the commands to me so I can execute them manually.
+
+Do **not** use this section as a reason to invent `git add` / `git commit` / `git push` recipes. That is banned by [`git-readonly.mdc`](git-readonly.mdc) unless the owner explicitly asks for commit help.
+
+Do not execute them on my behalf.
+
+## 3. No automatic verification loops
+
+Never automatically run a test, inspect its output, modify code and rerun the test.
+
+Never launch additional tests or builds following a failure.
+
+Instead, wait until I execute the commands and provide their results. Then help diagnose failures and prepare the appropriate fixes.
+
+## 4. Explicit authorization
+
+Only execute terminal commands when I explicitly instruct you to execute a specific command or verification sequence.
+
+A request to implement, fix, review, refactor or verify code does NOT automatically authorize terminal execution.
+
+## 5. Preserve engineering quality
+
+Manual execution does not mean skipping verification.
+
+Continue to perform static code inspection, dependency analysis, diff reviews, architectural checks and reasoned regression analysis.
+
+Clearly distinguish:
+
+- What was inspected.
+- What was modified.
+- What was verified statically.
+- What requires my manual execution.
+- What remains unverified.
+
+Never claim a test, build or check passed unless its execution and result have actually been observed.
+
+**Core principle: Cursor writes and reviews the code. I control command execution and run tests manually by default.**

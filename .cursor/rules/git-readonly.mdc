@@ -1,0 +1,47 @@
+---
+description: Canonical git policy — HARD BAN on writes AND on inventing commit/add/push recipes for the owner
+alwaysApply: true
+---
+
+# Git operations (agents)
+
+| Operation                                                         | Agent     |
+| ----------------------------------------------------------------- | --------- |
+| Read-only (`status`, `diff`, `log`, `branch`, `show`)             | Allowed   |
+| Write (`add`, `commit`, `push`, `merge`, `checkout -b`, `rebase`) | **Never** |
+
+Owner performs all mutating git operations and branching.
+
+---
+
+## HARD BAN: do not invent commit recipes (owner complaint — enforce)
+
+**No exceptions to the write ban** — agents never run mutating git.
+
+**Separate from that:** even when the owner will commit next, agents must **not** invent commit recipes in chat:
+
+- No pasting staging / commit / push command blocks “for the owner to run”
+- No inventing commit messages, staging file lists, or HEREDOC commit templates
+- No ending a turn with a “commit checklist” of git write commands
+
+**Allowed after finishing work:** state what changed, that review is ready, and that **the owner owns the commit**. Optionally list _paths_ that changed (no staging command lines).
+
+**Recipe text only when:** the owner’s **current message** explicitly asks for commit help / a commit message / staging commands. “Stop for my commit,” “ready to commit,” or a plan todo named commit does **not** authorize inventing recipes.
+
+**Right end-of-turn pattern:** Ready for your review. Changed: path1, path2. You own the commit.
+
+---
+
+> [!CAUTION]
+>
+> ## HARD BAN: Git Write Operations Are Exclusively the Owner's Responsibility
+>
+> Agents are **permanently and unconditionally banned** from executing any mutating git command:
+>
+> - `git add`, `git commit`, `git push`, `git merge`, `git rebase`, `git checkout -b`
+> - Also never: `reset`, `restore`, `checkout --`, `stash`, `clean`, `tag`, `pull`, force-push, amend
+> - Creating, approving, or merging Pull Requests
+>
+> **Staging, committing, branching, and opening PRs are 100% the repository owner's responsibility.**
+
+Full text also in `AGENTS.md` → **Git (read-only for agents)**.

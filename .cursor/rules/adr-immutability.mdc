@@ -1,0 +1,40 @@
+---
+description: ADR freeze is after the landing PR, not after every commit — commits are for clear review diffs
+alwaysApply: true
+---
+
+# ADR immutability
+
+Numbered ADRs live under `docs/adr/ADR-*.md` (not the template `ADR-000`).
+
+## Policy (owner-locked)
+
+- **Commit ≠ freeze.** The owner often commits ADR drafts so reviewers can use a **clear git diff**. Agents and humans **may edit** numbered ADRs after those commits while the work is still on a feature branch / before the PR that lands them is done.
+- **PR = freeze.** Once an ADR is included in a **merged Pull Request** (or otherwise landed as the giveable decision set the owner designates), it is a **historical record**. Do **not** rewrite Decision / Context / Consequences / Status in place to “catch up” to later code.
+- After freeze, a changed decision needs a **new ADR** that supersedes (or partially supersedes) the old one. Leave the frozen ADR file untouched.
+
+Commits are a **review tool**, not the immutability boundary.
+
+**What is frozen:** check `git ls-tree -r main --name-only -- docs/adr` (empty = nothing frozen on main yet). ADRs on a feature branch are editable until their landing PR merges.
+
+## Forbidden (always)
+
+- Agents running mutating git (`restore`, `reset`, `checkout --`, `clean`, etc.) — owner owns all git writes. See [`.cursor/rules/git-readonly.mdc`](git-readonly.mdc) and [`AGENTS.md`](../../AGENTS.md). Not limited to ADR files.
+
+## Forbidden (after PR freeze)
+
+- Quietly amending a PR-frozen numbered ADR in place
+
+## Allowed (before PR freeze)
+
+- Creating new numbered ADR files
+- Editing numbered ADRs (including Status: Accepted) on the feature branch so the next commit shows a clean diff
+- Updating **ADR-000** (process template), living docs under `docs/` outside frozen ADRs, verification docs, README, `SPEC.md` (when owner OK), and this Cursor rule
+
+## After freeze — when a decision changes
+
+1. Write a **new** ADR that **supersedes** or **partially supersedes** the old one.
+2. Point living docs at the current ADR.
+3. Leave the frozen ADR file untouched.
+
+**Convention only:** no CI gate currently fails the build for ADR edits; follow this by process.

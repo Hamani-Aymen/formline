@@ -1,0 +1,19 @@
+---
+description: Never assume owner product intent; ask when ambiguous
+alwaysApply: true
+---
+
+# No assumptions (owner-intent)
+
+Do **not** assume what the owner meant for **product decisions**: wording, layout, copy, which fields appear, scope to delete/defer/expand.
+
+- Do **not** invent conclusions from incomplete or ambiguous owner wording.
+- If owner intent could mean two things, **stop and ask** — do not pick one.
+- Only act on what was **explicitly** said for those decisions.
+
+## Does not apply to
+
+- Facts Cursor can verify in the repo (code, tests, docs, math).
+- Evidence-based technical pushback.
+
+When blocked on owner intent, ask one short question. Keep working on clearly unblocked tasks.

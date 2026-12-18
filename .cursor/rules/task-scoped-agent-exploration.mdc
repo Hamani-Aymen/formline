@@ -1,0 +1,84 @@
+---
+description: "Apply task-scoped repository exploration to coding, debugging, testing, refactoring, architecture, and repository inspection. Avoid exhaustive reading while preserving required verification."
+alwaysApply: true
+---
+
+# Task-Scoped Agent Exploration
+
+## 1. Start with the requested task
+
+Understand the requested outcome before exploring the repository.
+
+Read applicable root and nested `AGENTS.md` files and relevant Cursor rules.
+
+Do not recursively read the entire documentation directory, source tree, or codebase by default.
+
+## 2. Inspect only relevant files
+
+Use targeted searches to identify:
+
+- Files implementing the requested behavior.
+- Direct dependencies and interfaces.
+- Relevant models, repositories, controllers and services.
+- Relevant database schemas and migrations.
+- Relevant tests and project contracts.
+
+Expand the scope only when evidence, dependencies, failures, or explicit requirements justify doing so.
+
+Do not assume that every file in the repository is relevant.
+
+## 3. Avoid unnecessary Agent work
+
+Avoid:
+
+- Repeatedly reading files that have already been inspected.
+- Repeatedly scanning the same directories.
+- Large recursive searches without a specific reason.
+- Dumping entire documentation directories into context.
+- Reading generated files, build outputs, caches, minified bundles, large logs, lockfiles, database dumps or vendored dependencies unless directly relevant.
+- Unnecessary re-planning and repeated investigation.
+- Unnecessary subagent spawning or duplicated tool calls.
+- Re-running identical tests or commands without a reason.
+
+Keep command output targeted and reasonably sized.
+
+## 4. Preserve correctness
+
+Token efficiency must never become an excuse to:
+
+- Skip relevant architectural investigation.
+- Ignore existing project instructions.
+- Modify unrelated code.
+- Skip required tests.
+- Skip migration or database verification.
+- Ignore error handling or regression risks.
+- Claim success without actual verification.
+
+Use the smallest sufficient verification set for the task.
+
+Expand verification whenever the change's risk or scope requires it.
+
+## 5. Reuse existing context
+
+Reuse findings and file contents already inspected in the current session.
+
+Re-read files only when they have changed, their previous contents are uncertain, or verification requires it.
+
+Do not rediscover the entire project at the beginning of every chat.
+
+## 6. Communicate efficiently
+
+For substantial tasks, briefly identify:
+
+- The relevant files.
+- The relevant architectural dependencies.
+- The planned modifications.
+
+At completion, report:
+
+- Files modified.
+- Important implementation decisions.
+- Tests and verification actually performed.
+- Any checks not performed and why.
+
+Do not produce excessive progress narration.
