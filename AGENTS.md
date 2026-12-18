@@ -2,6 +2,17 @@
 
 These rules apply to every coding agent working in this repository.
 
+## Cursor rules
+
+Always-on process rules live in [`.cursor/rules/`](.cursor/rules/):
+
+- [`no-assumptions.mdc`](.cursor/rules/no-assumptions.mdc)
+- [`git-readonly.mdc`](.cursor/rules/git-readonly.mdc)
+- [`manual-terminal-execution.mdc`](.cursor/rules/manual-terminal-execution.mdc)
+- [`llm-review-evidence.mdc`](.cursor/rules/llm-review-evidence.mdc)
+- [`task-scoped-agent-exploration.mdc`](.cursor/rules/task-scoped-agent-exploration.mdc)
+- [`adr-immutability.mdc`](.cursor/rules/adr-immutability.mdc)
+
 ## Authority
 
 When sources disagree, stop and ask the owner. Do not invent a default.
@@ -33,11 +44,18 @@ Chat, memory, and other models are input. Code, tests, and locked docs decide.
 - Work one milestone at a time.
 - Do not claim typecheck, build, or tests passed unless that run was actually seen.
 
+## Git (read-only for agents)
+
+Agents never run mutating git: `add`, `commit`, `push`, `merge`, `rebase`, `checkout -b`, `reset`, `restore`, `stash`, `clean`, `tag`, `pull`, force-push, or amend. Agents never open, approve, or merge pull requests.
+
+Do not invent commit recipes unless the owner's current message explicitly asks for commit help.
+
 ## Owner-only actions
 
 Agents must not run these automatically:
 
 - `git commit`, `git push`, merge, or deploy
+- Terminal tests, builds, installs, or migrations unless the owner explicitly asks to execute a specific command
 - Production database migrations
 - Irreversible data changes
 
@@ -55,4 +73,4 @@ This repository is public.
 
 ## Current authorization
 
-Slice 1 documentation and hygiene files are written. Milestone 1 implementation stays blocked until the owner separately approves it.
+Slice 1 close-out is written. Milestone 1 implementation stays blocked until the owner separately approves it.
