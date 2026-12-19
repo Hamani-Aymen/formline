@@ -33,7 +33,7 @@ PROPOSED → ACCEPTED → DEPRECATED / SUPERSEDED
 
 **Commit is for review diffs, not freeze.** Numbered ADRs may be edited after commit while still on the feature branch / before the landing PR.
 
-**PR (merge) is the freeze.** After an ADR is landed via a merged pull request, treat it as a historical record: do not rewrite Decision / Context / Consequences / Status in place. A commit or push to `main` without a merged pull request does not freeze an ADR.
+**PR (merge) is the freeze.** An ADR freezes when the first merged pull request that contains that ADR file lands. After that, treat it as a historical record: do not rewrite Decision / Context / Consequences / Status in place. A commit or push to `main` without a merged pull request does not freeze an ADR.
 
 When a **frozen** decision changes:
 

@@ -18,46 +18,53 @@ Public forms are addressed only by slug:
 
 An earlier schema note made `Form` unique on `(userId, slug)`. That allows two owners to publish the same slug, so the public routes cannot tell which form to return.
 
-The demo seed uses the readable slugs `product-feedback-survey` and `beta-waitlist`. Those URLs must stay reserved for the demo fixtures.
+A later note used unique `Form.slug` plus unique `RetiredFormSlug.slug`. PostgreSQL unique constraints do not span two tables, so the same slug could exist in both.
+
+The demo seed uses the readable slugs `product-feedback-survey` and `beta-waitlist`. Those URLs must stay reserved for the demo fixtures, including after a visitor deletes a canonical demo form.
 
 ## Decision
 
 - Keep `/f/:slug` and the slug-only public API.
-- Make `Form.slug` globally unique in PostgreSQL.
-- If a requested slug is taken, reserved, or retired, assign a short random suffix and retry until the slug is free.
-- Reserve `product-feedback-survey` and `beta-waitlist` for the demo seed. Ordinary form creation cannot take those slugs.
+- Use one `FormSlug` table whose primary key is `slug`. That single key is the uniqueness namespace for reserved, active, and retired slugs.
+- `FormSlug.state` is `DEMO_RESERVED`, `ACTIVE`, or `RETIRED`.
+- If a requested slug is taken, reserved, or retired, assign a short random suffix and retry, with a bounded retry count.
+- Reserve `product-feedback-survey` and `beta-waitlist` as `DEMO_RESERVED`. Ordinary form creation cannot take those slugs.
+- Never retire the two demo reserved slugs. If a canonical demo form is deleted, reseed may recreate that same fixture on the same slug.
 - Fix a form slug at creation. Updates do not change it.
-- When a form is deleted, retire its slug permanently. An old public URL must not later open a different form.
-- Store retired slugs in `RetiredFormSlug` so uniqueness survives hard delete.
+- When an ordinary form is deleted, set its `FormSlug` row to `RETIRED`. An old public URL must not later open a different form.
+- Every form-deletion path, including a future user-delete cascade, must go through that same retirement rule.
 
 Living rules stay in [SPEC.md](../../SPEC.md).
 
 ## Alternatives Considered
 
-| Alternative | Why Rejected |
-| ----------- | ------------ |
-| Unique `(userId, slug)` with `/f/:slug` | Public lookup is ambiguous when two users share a slug |
-| Put an owner handle in the public URL | `User` has no unique public handle; this would change the written public contract |
-| Public URL uses form `id` | Replaces the readable slug URLs already specified, including the demo seed URLs |
-| Reuse a slug after delete | An old shared link could open someone else's form |
+| Alternative                                           | Why Rejected                                                                      |
+| ----------------------------------------------------- | --------------------------------------------------------------------------------- |
+| Unique `(userId, slug)` with `/f/:slug`               | Public lookup is ambiguous when two users share a slug                            |
+| Unique `Form.slug` plus unique `RetiredFormSlug.slug` | Two table constraints do not create one namespace                                 |
+| Put an owner handle in the public URL                 | `User` has no unique public handle; this would change the written public contract |
+| Public URL uses form `id`                             | Replaces the readable slug URLs already specified, including the demo seed URLs   |
+| Reuse a slug after delete                             | An old shared link could open someone else's form                                 |
+| Retire the two demo reserved slugs on delete          | Reseed could not restore the canonical demo URLs                                  |
 
 ## Consequences
 
 ### Positive
 
-- One public slug maps to at most one form.
-- Demo fixture URLs stay stable.
+- One public slug maps to at most one namespace row.
+- Demo fixture URLs stay stable across reseed.
 - Copied public links keep working after title edits.
 
 ### Negative
 
 - Two users cannot keep the same readable slug. The later form gets a suffix.
-- Deleted slugs stay unavailable.
+- Deleted ordinary slugs stay unavailable.
 
 ### Risks
 
-- Concurrent creates can race. Mitigation: PostgreSQL uniqueness plus retry with a new suffix.
-- A user could try to occupy a seed slug before the first seed. Mitigation: reserve those two slugs from Milestone 1 onward.
+- Concurrent creates can race. Mitigation: `FormSlug.slug` primary key plus retry with a new suffix.
+- A user could try to occupy a seed slug before the first seed. Mitigation: insert the two `DEMO_RESERVED` rows in Milestone 1, and enforce the reservation on the first create route in Milestone 2.
+- A cascade delete could skip retirement. Mitigation: every deletion path must update `FormSlug` in the same transaction.
 
 ## References
 
