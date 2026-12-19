@@ -200,7 +200,7 @@ Public form filling is out of scope for Milestone 1. The finished Milestone 1 ap
   - Submissions: `seedKey` unique per form
 - Canonical field ids and `seedKey` values stay stable across reseeds.
 - Reseed restores the demo account so the canonical password `FormlineDemo2026!` verifies. If the stored hash already verifies, leave the hash unchanged.
-- If reseed replaces the demo password hash, delete existing demo sessions in the same seed transaction as the hash update.
+- If reseed replaces the demo password hash, delete existing demo sessions in the same seed transaction as the hash update. After that, a previously issued demo session cookie cannot access a protected route and receives `401`.
 - Reseed restores the two canonical forms, including properties, publication status, and canonical fields upserted by fixed id. Restoration sets those forms back to `PUBLISHED`. It restores the 6 + 4 canonical submissions identified by `seedKey`, including their `fieldsSnapshot`.
 - If a canonical demo form is missing, reseed recreates it, points the new form at the existing reserved `FormSlug` row, and recreates the canonical fields with the same fixed ids.
 - Reseed does not delete extra demo-owned forms, extra fields on the canonical forms, or extra submissions, including extra submissions on the two canonical forms.
