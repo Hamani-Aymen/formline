@@ -157,7 +157,9 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
 ## 7. Seed contract
 
 - Seed runs in one transaction.
-- Seed first inserts the two reserved `FormSlug` rows if they are missing. Unique `FormSlug.slug` serializes that insert.
+- If the stored demo password hash does not already verify, seed computes the replacement Argon2id hash before that transaction starts. The transaction only writes the hash.
+- Seed first inserts the two reserved `FormSlug` rows with `INSERT … ON CONFLICT (slug) DO NOTHING`. It does not upsert those rows. A later statement in the same transaction locks them.
+- Seed must not catch a unique violation and continue in the same transaction. PostgreSQL leaves that transaction aborted unless the error is handled through a savepoint.
 - Seed then locks those reserved `FormSlug` rows with `SELECT … FOR UPDATE`, in slug order `beta-waitlist` then `product-feedback-survey`. Those rows exist even when a canonical form is missing, so two seed runs cannot both recreate the same fixture.
 - After the slug locks, seed locks any existing canonical `Form` rows with `SELECT … FOR UPDATE`, in the same slug order, before updating canonical forms, fields, or the ten canonical sample submissions. A missing canonical form has no `Form` row to lock; seed recreates it on the reserved `FormSlug`.
 - The `Form` `FOR UPDATE` locks serialize seed against public submissions that hold `FOR SHARE` on the same form rows. The `FormSlug` locks serialize concurrent seed runs.
