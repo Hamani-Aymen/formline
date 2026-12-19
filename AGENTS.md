@@ -12,6 +12,7 @@ Always-on process rules live in [`.cursor/rules/`](.cursor/rules/):
 - [`llm-review-evidence.mdc`](.cursor/rules/llm-review-evidence.mdc)
 - [`task-scoped-agent-exploration.mdc`](.cursor/rules/task-scoped-agent-exploration.mdc)
 - [`adr-immutability.mdc`](.cursor/rules/adr-immutability.mdc)
+- [`branch-workflow.mdc`](.cursor/rules/branch-workflow.mdc)
 
 ## Authority
 
@@ -47,6 +48,8 @@ Chat, memory, and other models are input. Code, tests, and locked docs decide.
 
 ## Git (read-only for agents)
 
+Work lands through feature branches and pull requests. `main` and `develop` are protected. See [`.cursor/rules/branch-workflow.mdc`](.cursor/rules/branch-workflow.mdc).
+
 Agents never run mutating git: `add`, `commit`, `push`, `merge`, `rebase`, `checkout -b`, `reset`, `restore`, `stash`, `clean`, `tag`, `pull`, force-push, or amend. Agents never open, approve, or merge pull requests.
 
 Do not invent commit recipes unless the owner's current message explicitly asks for commit help.
@@ -74,4 +77,4 @@ This repository is public.
 
 ## Current authorization
 
-The docs correction pass is written. Milestone 1 implementation stays blocked until the owner separately approves it.
+Branch workflow rules are being written on a feature branch. Milestone 1 implementation stays blocked until the owner separately approves it.

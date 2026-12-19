@@ -235,7 +235,7 @@ CI runs typecheck, lint, build, API tests, and `npm audit` against a disposable 
 - Render `trust proxy`: `TRUST_PROXY_HOPS`, default `1` in production and `false` locally. Confirm live `X-Forwarded-For` behavior during the Milestone 4 Render deploy
 - Account-level login throttling: 10 failed attempts per 15 minutes per `(IP, normalized email)`, stored in process memory
 - Security contact: GitHub Private Vulnerability Reporting only. No email address in [SECURITY.md](SECURITY.md)
-- GitHub Private Vulnerability Reporting and branch protection on `main` are owner settings. They do not block Milestone 1
+- GitHub Private Vulnerability Reporting and ruleset protection for `main` and `develop` are owner settings. They do not block Milestone 1
 
 ## 11. Milestone 1 verification
 
