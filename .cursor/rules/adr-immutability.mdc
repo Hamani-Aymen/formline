@@ -37,4 +37,6 @@ Commits are a **review tool**, not the immutability boundary.
 2. Point living docs at the current ADR.
 3. Leave the frozen ADR file untouched.
 
+See [`docs/adr/ADR-000_TEMPLATE.md`](../../docs/adr/ADR-000_TEMPLATE.md).
+
 **Convention only:** no CI gate currently fails the build for ADR edits; follow this by process.
