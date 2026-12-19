@@ -43,7 +43,11 @@ IDs use Prisma `uuid(7)`.
   - This table is the only slug identity and uniqueness namespace.
   - `FormSlug` has no `formId` back-reference and no `ACTIVE` / `RETIRED` state.
   - Demo reserved slugs: `product-feedback-survey`, `beta-waitlist`, with `reserved = true`.
-  - A `FormSlug` row that no `Form` references is unlinked. For an ordinary slug, unlinked means retired. Slug rows are never deleted, so a slug cannot be reused.
+  - Migration SQL `CHECK`: `reserved = true` only when `slug` is `product-feedback-survey` or `beta-waitlist`.
+  - `slug` and `reserved` are immutable after insert. Migration SQL rejects updates to those columns.
+  - A `FormSlug` row that no `Form` references is unlinked. For an ordinary slug, unlinked means retired.
+  - `Form.formSlugId` `ON DELETE RESTRICT` blocks deleting a referenced slug row. It does not block deleting an unlinked slug row.
+  - Migration SQL rejects `DELETE` and `TRUNCATE` on `FormSlug`, including unlinked rows. `TRUNCATE` does not fire `ON DELETE` triggers, so the table also has a `BEFORE TRUNCATE` reject trigger. Slug rows stay occupied, so a slug cannot be reused.
   - PostgreSQL `CHECK` constraints cannot be deferred. This schema does not use deferred checks or a circular `FormSlug.formId` link.
 - `FormField`: `id`, `formId` (FK → Form, cascade), `type` (`SHORT_TEXT` | `LONG_TEXT` | `EMAIL` | `NUMBER` | `MULTIPLE_CHOICE` | `CHECKBOXES` | `DROPDOWN` | `RATING` | `HEADING`), `label`, `placeholder?`, `required` (boolean), `options` (Json?, `string[]` for choice/dropdown fields), `order` (Int), `seedKey?` (unique per form when present)
 - `Submission`: `id`, `formId` (FK → Form, cascade), `answers` (Json, keyed by `fieldId`), `fieldsSnapshot` (Json, immutable copy of the fields at submit time), `submittedAt`, `seedKey?` (unique per form when present)
@@ -66,24 +70,28 @@ Public slug rules:
 - Deleting an ordinary form deletes the form. The `FormSlug` row stays, unlinked, and that slug is never reused. An old public URL must not later open a different form.
 - The demo user may delete or unpublish a canonical demo form. Unpublish makes the public URL return `404` until the form is published again. Delete leaves the reserved `FormSlug` row unlinked. Public lookup then returns `404` until reseed recreates the fixture on that same reserved row.
 - Deleting a form cascades to its fields and submissions, including extra visitor submissions on that form. Reseed does not delete submissions.
-- A future user-delete cascade may delete forms. It must not delete `FormSlug` rows. Unlinked slug rows remain occupied.
+- A future user-delete cascade may delete forms. Database triggers reject `DELETE` and `TRUNCATE` on `FormSlug`. Unlinked slug rows remain occupied.
 - Duplicate creates a new form with its own globally unique slug and new field ids.
 - Milestone 1 inserts the two reserved `FormSlug` rows and the seed forms. Reserved-slug rejection on create is enforced when the first create route lands in Milestone 2.
 
 Field and submission integrity:
 
-- `PUT /api/forms/:id` matches existing fields by `id` and keeps those ids. New fields receive new ids. Fields omitted from the payload are deleted.
-- `PUT` rejects a field `id` that belongs to another form, and rejects duplicate field ids in the same payload.
+- `PUT /api/forms/:id` matches existing fields by `id` and keeps those ids. A new field omits `id`; the server generates a new `uuid(7)`. Fields omitted from the payload are deleted.
+- `PUT` rejects a supplied field `id` that belongs to another form, rejects a supplied `id` that does not already belong to this form, and rejects duplicate field ids in the same payload. A client-supplied id for a new field is rejected.
+- `PUT /api/forms/:id` locks the parent `Form` row with `SELECT … FOR UPDATE`, then reads and writes that form's fields in the same transaction.
 - Canonical seed fields use fixed ids and stable `seedKey` values. Reseed upserts those fields by id.
 - If a canonical demo form was hard-deleted, reseed recreates the form, reattaches the reserved slug, and recreates the canonical fields with the same fixed ids.
-- Each submission stores `answers` and `fieldsSnapshot` in the same transaction, using the same published field definition that passed validation.
+- PostgreSQL default isolation is Read Committed. Two successive reads in one transaction can see different committed data, so one transaction alone does not freeze a field definition.
+- Submission locks the parent `Form` row with `SELECT … FOR SHARE`, then loads the published form and all of its fields as one definition. After the lock, it re-checks that the form is still `PUBLISHED`. Validation and `fieldsSnapshot` reuse that exact in-memory definition.
+- Concurrent `PUT` and submission serialize on that parent `Form` row. `FOR SHARE` lets submissions proceed together. `FOR UPDATE` on `PUT` waits for in-flight submissions and blocks new ones until the edit commits.
 - `fieldsSnapshot` contains field `id`, `type`, `label`, `placeholder`, `required`, `options`, and `order` as they existed at submit time.
 - Respondent submissions are immutable. Form edits, reorders, and field deletes do not change stored answers or snapshots.
 - Seed restoration may update only the ten canonical sample submissions identified by `seedKey`.
 - Responses and CSV export read `fieldsSnapshot`.
 - CSV column identity is `(fieldId, snapshot label)`.
-- CSV headers use the snapshot label. If two columns would share a display label, later columns append ` (2)`, ` (3)`, and so on, in first-seen order.
-- Header order is current fields in current order, then `(fieldId, snapshot label)` pairs that appear only in older snapshots.
+- CSV headers use the snapshot label. If two columns would share a display label, later columns append ` (2)`, ` (3)`, and so on, in column order.
+- Header order is current fields in current `order`, then `(fieldId, snapshot label)` pairs that appear only in older snapshots.
+- Historical-only columns are ordered by the earliest submission where that pair appears: `submittedAt` ascending, then submission `id` ascending, then that snapshot's field `order`.
 
 The full schema is created in Milestone 1 because the Milestone 1 seed creates users, forms, fields, and submissions. Login creates sessions.
 
@@ -107,7 +115,7 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
   - `GET /api/forms` (list user's forms with response counts and public slug from `FormSlug`)
   - `POST /api/forms` (create blank form with a globally unique slug)
   - `GET /api/forms/:id` (get form + ordered fields + public slug from `FormSlug`)
-  - `PUT /api/forms/:id` (update title, description, thankYouMessage, status, and full ordered fields list atomically; existing fields keep their ids; reject foreign or duplicate field ids)
+  - `PUT /api/forms/:id` (lock the form row, then update title, description, thankYouMessage, status, and full ordered fields list atomically; existing fields keep their ids; new fields omit `id`; reject foreign, unknown, or duplicate field ids)
   - `POST /api/forms/:id/duplicate` (clone form + fields as DRAFT with a new globally unique slug and new field ids)
   - `DELETE /api/forms/:id` (delete the form and cascade fields and submissions; leave the `FormSlug` row in place)
 - Frontend Builder (`/forms/:id/edit`):
@@ -122,10 +130,10 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
 
 - Public API (no auth required, rate-limited):
   - `GET /api/public/forms/:slug` (joins `FormSlug` to `Form` through `Form.formSlugId`, returns the published form + ordered fields; `404` if draft, missing, retired, or reserved-unlinked)
-  - `POST /api/public/forms/:slug/submissions` (validates required fields, email/number/option types against the form's schema on the server, stores answers and `fieldsSnapshot`)
+  - `POST /api/public/forms/:slug/submissions` (locks the form row, loads one published field definition, validates required fields and types against that definition, stores answers and `fieldsSnapshot` from the same definition)
 - Responses API (authenticated and owner-scoped):
   - `GET /api/forms/:id/submissions` (paginated/ordered list)
-  - `GET /api/forms/:id/submissions/export.csv` (RFC-4180 CSV download; column identity is `(fieldId, snapshot label)`; duplicate display labels get ` (2)`, ` (3)`, …)
+  - `GET /api/forms/:id/submissions/export.csv` (RFC-4180 CSV download; column identity is `(fieldId, snapshot label)`; historical columns follow earliest `submittedAt`, then submission `id`, then snapshot `order`; duplicate display labels get ` (2)`, ` (3)`, …)
 - Frontend:
   - **Public Form Page (`/f/:slug`):** Clean, centered, mobile-responsive form with inline validation errors, loading state on submit, custom Thank You screen, and subtle "Built with Formline" footer.
   - **Dashboard (`/dashboard`):** Form cards/list showing title, Draft/Published badge, response count, last updated, "+ New Form" button, quick Edit / Responses / Copy Link / Duplicate / Delete actions.
@@ -217,6 +225,7 @@ The Docker build runs `prisma generate` inside the image.
 - Config import for this Prisma 7-only repo: `prisma/config`
 - Milestone 1 must confirm `npx prisma generate` loads `prisma7.config.ts`. If it does not, stop and ask
 - `Form.formSlugId` is required, unique, and references `FormSlug.id`. `FormSlug` has no reverse `formId`. PostgreSQL `CHECK` constraints cannot be deferred, so this schema does not rely on deferred checks.
+- `FormSlug` delete, truncate, slug mutation, reserved mutation, and reserved-slug membership are enforced in migration SQL. Prisma schema alone does not express those triggers.
 - Generated client output: `server/generated/prisma`
 - `server/generated/` stays out of git and out of the Docker build context. The image build generates the client.
 - Construct `PrismaClient` with `PrismaPg`. Bare `new PrismaClient()` is invalid
