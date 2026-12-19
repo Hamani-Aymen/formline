@@ -156,7 +156,7 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
 
 ## 7. Seed contract
 
-- Seed runs in one transaction.
+- Seed runs in one transaction at PostgreSQL Read Committed isolation. The later `FOR UPDATE` statement can then see a reserved slug row committed by a competing seed. If that transaction uses Repeatable Read or Serializable, a serialization failure retries the whole seed transaction.
 - If the stored demo password hash does not already verify, seed computes the replacement Argon2id hash before that transaction starts. The transaction only writes the hash.
 - Seed first inserts the two reserved `FormSlug` rows with `INSERT … ON CONFLICT (slug) DO NOTHING`. It does not upsert those rows. A later statement in the same transaction locks them.
 - Seed must not catch a unique violation and continue in the same transaction. PostgreSQL leaves that transaction aborted unless the error is handled through a savepoint.
