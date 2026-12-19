@@ -26,7 +26,7 @@ An optional `FormSlug.formId` alone does not guarantee that every form has a slu
 
 A later two-way design used both `Form.formSlugId` and `FormSlug.formId`, plus `ACTIVE` / `RETIRED` checks. Those two unique foreign keys can point at different rows. PostgreSQL `CHECK` constraints also cannot be deferred, so an immediate check rejects the create order that inserts `FormSlug` before the back-link is set.
 
-The demo seed uses the readable slugs `product-feedback-survey` and `beta-waitlist`. Those URLs must stay reserved for the demo fixtures, including after a visitor deletes a canonical demo form.
+The demo seed uses the readable slugs `product-feedback-survey` and `beta-waitlist`. Those URLs must stay reserved for the demo fixtures. The product API refuses to delete or unpublish those two forms.
 
 ## Decision
 
@@ -41,7 +41,7 @@ The demo seed uses the readable slugs `product-feedback-survey` and `beta-waitli
 - Authenticated form list and detail responses return the slug from `FormSlug`.
 - If a requested slug is taken, reserved, or retired, assign a short random suffix and retry the whole transaction, with a bounded retry count.
 - Reserve `product-feedback-survey` and `beta-waitlist` with `reserved = true`. Every other slug has `reserved = false`. Ordinary form creation cannot take those slugs.
-- Never delete or un-reserve the two demo reserved slugs. If a canonical demo form is deleted, reseed may recreate that same fixture on the same reserved row.
+- Never delete or un-reserve the two demo reserved slugs. The product API refuses to delete or unpublish the two canonical demo forms. If a canonical form is missing from the database, reseed may recreate that same fixture on the same reserved row.
 - Fix a form slug at creation. Updates do not change it.
 - When an ordinary form is deleted, leave its `FormSlug` row in place. An old public URL must not later open a different form.
 - A future user-delete cascade may delete forms. It must not delete `FormSlug` rows.
