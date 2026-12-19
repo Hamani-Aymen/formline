@@ -38,6 +38,8 @@ Milestone 1 scope: foundation, auth, seed, CI, login/register, demo credential p
 | Seed field keys              | Reseed keeps canonical `FormField.seedKey` values and field ids; restored submissions still match those field ids                                            |               |          |           |
 | Demo reserved slugs          | Seed creates `DEMO_RESERVED` rows for `product-feedback-survey` and `beta-waitlist`                                                                          |               |          |           |
 | Slug namespace               | Inserting a duplicate `FormSlug.slug` fails at the database                                                                                                  |               |          |           |
+| FormSlug checks              | `ACTIVE` without `formId`, or `RETIRED` with `formId`, is rejected by the database                                                                           |               |          |           |
+| Canonical field ids          | Seed writes fixed canonical field ids; reseed keeps those ids                                                                                                |               |          |           |
 | Demo prefill                 | **Use Demo Account** fills credentials and does not auto-login                                                                                               |               |          |           |
 | Dashboard shell              | Signed-in user can open `/dashboard` and log out                                                                                                             |               |          |           |
 | Prisma config                | `npx prisma generate` loads `server/prisma7.config.ts`                                                                                                       |               |          |           |
@@ -76,17 +78,20 @@ Milestone 1 commands will be added here when the scaffold exists. Until then, ty
 
 Milestone 1 has auth routes only. These checks wait until the matching endpoints exist:
 
-| Check                    | Milestone | Expected result                                                                                 |
-| ------------------------ | --------- | ----------------------------------------------------------------------------------------------- |
-| Ownership                | 2         | User B cannot read, edit, or delete User A's forms                                              |
-| Demo lockout             | 2+        | Demo user cannot change email, change password, or delete itself, once those routes exist       |
-| Slug suffix              | 2         | A colliding title slug gets a 4-character suffix                                                |
-| Reserved slug create     | 2         | Ordinary create cannot take `product-feedback-survey` or `beta-waitlist`                        |
-| Slug immutable           | 2         | `PUT /api/forms/:id` cannot change `slug`                                                       |
-| Ordinary slug retire     | 2         | Deleting an ordinary form retires its slug; the slug cannot be reused                           |
-| Demo slug stays reserved | 2         | Deleting a canonical demo form leaves the slug `DEMO_RESERVED`; reseed can recreate the fixture |
-| Public slug              | 3         | `/f/:slug` and `GET /api/public/forms/:slug` resolve one published form                         |
-| Submission snapshot      | 3         | After a field is edited or deleted, the original submission still renders from `fieldsSnapshot` |
+| Check                    | Milestone | Expected result                                                                                                                |
+| ------------------------ | --------- | ------------------------------------------------------------------------------------------------------------------------------ |
+| Ownership                | 2         | User B cannot read, edit, or delete User A's forms                                                                             |
+| Demo lockout             | 2+        | Demo user cannot change email, change password, or delete itself, once those routes exist                                      |
+| Slug suffix              | 2         | A colliding title slug gets a 4-character suffix                                                                               |
+| Reserved slug create     | 2         | Ordinary create cannot take `product-feedback-survey` or `beta-waitlist`                                                       |
+| Slug immutable           | 2         | `PUT /api/forms/:id` cannot change the public slug                                                                             |
+| Ordinary slug retire     | 2         | Deleting an ordinary form retires its slug; the slug cannot be reused                                                          |
+| Demo slug stays reserved | 2         | Deleting a canonical demo form leaves the slug `DEMO_RESERVED`; public lookup returns `404` until reseed recreates the fixture |
+| Field id preserve        | 2         | `PUT /api/forms/:id` keeps existing field ids; reseed after a canonical field edit keeps submission `fieldId`s matching        |
+| Concurrent slug create   | 2         | Two creates that request the same slug produce two different public slugs                                                      |
+| Public slug              | 3         | `/f/:slug` and `GET /api/public/forms/:slug` resolve one published form; retired and unlinked reserved slugs return `404`      |
+| Submission snapshot      | 3         | After a field is edited or deleted, the original submission still renders from `fieldsSnapshot`                                |
+| CSV mixed snapshots      | 3         | CSV headers list current fields in current order, then labels that appear only in older snapshots                              |
 
 ## What these checks cannot see
 
