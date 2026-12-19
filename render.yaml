@@ -1,0 +1,22 @@
+databases:
+  - name: formline-db
+    postgresMajorVersion: "16"
+    plan: free
+
+services:
+  - type: web
+    name: formline
+    runtime: docker
+    plan: free
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /api/health
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: TRUST_PROXY_HOPS
+        value: "1"
+      - key: DATABASE_URL
+        fromDatabase:
+          name: formline-db
+          property: connectionString
