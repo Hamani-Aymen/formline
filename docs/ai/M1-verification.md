@@ -100,7 +100,55 @@ npm view express dist-tags
 docker pull node:26.15.1-bookworm-slim
 ```
 
-Milestone 1 commands will be added here when the scaffold exists. Until then, typecheck, lint, test, and build cannot run.
+Module 1 scaffold commands. Do not treat them as already run. Actual result and PASS/FAIL stay empty until the owner executes each check.
+
+Create lockfiles first. `npm ci` needs those lockfiles.
+
+Working directory: `c:\dev\formline\server`
+
+```powershell
+npm install --save-exact
+npx prisma generate
+```
+
+Working directory: `c:\dev\formline\client`
+
+```powershell
+npm install --save-exact
+```
+
+Apply migrations only after PostgreSQL 16 is running and `DATABASE_URL` is set. Working directory: `c:\dev\formline\server`
+
+```powershell
+npx prisma migrate deploy
+```
+
+Then, from each package directory:
+
+```powershell
+npm ci
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```
+
+Docker, working directory `c:\dev\formline`:
+
+```powershell
+docker build -t formline-m1 .
+docker run --rm -e DATABASE_URL=postgresql://formline:formline@host.docker.internal:5432/formline -p 3000:3000 formline-m1
+```
+
+Then request `GET http://localhost:3000/api/health`.
+
+Empty PostgreSQL 16 apply, working directory `c:\dev\formline\server`:
+
+```powershell
+npx prisma migrate deploy
+```
+
+Confirm afterwards that `FormSlug_reserved_matches_canonical_slugs`, `form_slug_immutable`, `form_slug_no_delete`, and `form_slug_no_truncate` exist.
 
 ## Deferred to later milestones
 
