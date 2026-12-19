@@ -21,8 +21,9 @@ When sources disagree, stop and ask the owner. Do not invent a default.
 2. Approved [SPEC.md](SPEC.md)
 3. Approved [PRINCIPLES.md](PRINCIPLES.md)
 4. This file
-5. The current task instructions
-6. Agent or external-review recommendations
+5. [`.cursor/rules/`](.cursor/rules/) as tool-specific enforcement of the rules above. Cursor rules never override owner authorization, `SPEC.md`, or `PRINCIPLES.md`.
+6. The current task instructions, subject to every higher authority
+7. Agent or external-review recommendations
 
 Chat, memory, and other models are input. Code, tests, and locked docs decide.
 
@@ -37,7 +38,7 @@ Chat, memory, and other models are input. Code, tests, and locked docs decide.
 
 ## Implementation
 
-- TypeScript `strict: true`. No `any`. No suppressed errors.
+- TypeScript `strict: true` and `noUncheckedIndexedAccess: true`. No `any`. No suppressed errors.
 - Validate every API payload with Zod.
 - Enforce user ownership on every protected form and response route. Non-owners get `403` or `404`.
 - Keep the UI minimal, fast, and Tally-inspired: white canvas, crisp typography, generous whitespace, subtle borders, zero clutter.
@@ -73,4 +74,4 @@ This repository is public.
 
 ## Current authorization
 
-Slice 1 close-out is written. Milestone 1 implementation stays blocked until the owner separately approves it.
+The docs correction pass is written. Milestone 1 implementation stays blocked until the owner separately approves it.
