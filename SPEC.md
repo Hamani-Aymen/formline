@@ -124,14 +124,15 @@ Public form filling is out of scope for Milestone 1. The finished Milestone 1 ap
   1. _Product Feedback Survey_ (slug `product-feedback-survey`, 6 varied sample submissions)
   2. _Beta Waitlist_ (slug `beta-waitlist`, 4 sample submissions)
 - Seed follows the seed contract: Read Committed, reserved-slug insert and lock, canonical form lock, concurrent recreate, preservation of extra demo data and non-demo users, and restoration of canonical forms to `PUBLISHED`.
-- Write the shared password-hashing helper in this module: Unicode NFC, then Argon2id with the locked parameters. Seed uses that helper for the demo password.
+- Write the shared password helper in this module: Unicode NFC, Argon2id hashing with the locked parameters, and password verification. Seed uses that helper for the demo password. If reseed replaces the demo password hash, it deletes existing demo sessions.
 - Review: fixtures, idempotency, transaction isolation, concurrency, preservation, and restoration.
 
 #### Module 3 — Authentication and Authenticated Application Shell
 
 - Auth endpoints: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`.
 - Password validation, blocklist, server-side PostgreSQL sessions, cookie security, Origin validation, `X-Formline-Request`, and rate limiting.
-- Register, login, and dummy unknown-email verification import the module 2 password-hashing helper. Module 3 must not copy NFC or Argon2id hashing.
+- Register, login, and dummy unknown-email verification import the module 2 password helper. Module 3 must not copy NFC, Argon2id hashing, or verification.
+- Protected routes return `401` when the session is missing, invalid, expired, or idle.
 - Frontend: Clean Login and Register pages. Register shows **At least 15 characters**. Login has a 1-click **"Use Demo Account"** button that prefills the demo credentials and does not auto-login. Protected `/dashboard` shell with Logout.
 - Add the Angular production build to the Docker image and enable the production CSP that works with that built app.
 - API tests for health, register/login/me/logout, and the Milestone 1 security checks in [docs/ai/M1-verification.md](docs/ai/M1-verification.md).
@@ -185,7 +186,7 @@ Public form filling is out of scope for Milestone 1. The finished Milestone 1 ap
 ## 7. Seed contract
 
 - Seed must run in one transaction at PostgreSQL Read Committed isolation. The Prisma interactive transaction sets that level explicitly. The later `FOR UPDATE` statement can then see a reserved slug row committed by a competing seed.
-- If the stored demo password hash does not already verify, seed computes the replacement Argon2id hash with the shared password-hashing helper before that transaction starts. The transaction only writes the hash.
+- If the stored demo password hash does not already verify, seed computes the replacement Argon2id hash with the shared password helper before that transaction starts. The transaction only writes the hash.
 - Seed first inserts the two reserved `FormSlug` rows with `INSERT … ON CONFLICT (slug) DO NOTHING`. It does not upsert those rows. A later statement in the same transaction locks them.
 - Seed must not catch a unique violation and continue in the same transaction. PostgreSQL leaves that transaction aborted unless the error is handled through a savepoint.
 - Seed then locks those reserved `FormSlug` rows with `SELECT … FOR UPDATE`, in slug order `beta-waitlist` then `product-feedback-survey`. Those rows exist even when a canonical form is missing, so two seed runs cannot both recreate the same fixture.
@@ -279,7 +280,7 @@ The Docker build runs `prisma generate` inside the image.
 - Compare the whole password against a local common-password blocklist
 - Ordinary users cannot register or change to `FormlineDemo2026!`
 - Hash with Argon2id using the `argon2` package
-- Milestone 1 module 2 writes one shared password-hashing helper for NFC and Argon2id. Seed, register, login, and dummy unknown-email verification use that helper. Later modules import it. They do not copy it.
+- Milestone 1 module 2 writes one shared password helper. It owns Unicode NFC normalization, Argon2id hashing with the locked parameters, and password verification. Seed, register, login, and dummy unknown-email verification use that helper. Later modules import it. They do not copy NFC, hashing, or verification. Password length checks and the common-password blocklist stay separate authentication policy checks.
 - Baseline parameters: memory 19456 KiB, time cost 2, parallelism 1, then benchmark on the deploy host
 - If the email is unknown at login, still run a dummy Argon2 verify
 - Milestone 1 must prove `argon2@0.45.3` installs and hashes on Node 26.15.1 in local development and in the Docker image
@@ -293,6 +294,7 @@ The Docker build runs `prisma generate` inside the image.
 - Issue a new session token on login
 - Logout deletes that session and clears the cookie
 - Auth checks reject expired or idle sessions and delete those session rows when they are encountered
+- A protected route returns `401` when the session is missing, invalid, expired, or idle. Public routes stay unauthenticated. This MVP does not send a Bearer `WWW-Authenticate` challenge, because sessions travel in cookies.
 - This MVP has no password-change or account-disable endpoint for ordinary users. If either endpoint is added later, it must revoke that user's sessions
 - Absolute lifetime: 7 days
 - Idle timeout: 24 hours, never beyond the absolute lifetime
