@@ -41,7 +41,7 @@ Chat, memory, and other models are input. Code, tests, and locked docs decide.
 
 - TypeScript `strict: true` and `noUncheckedIndexedAccess: true`. No `any`. No suppressed errors.
 - Validate every API payload with Zod.
-- Enforce user ownership on every protected form and response route. Non-owners get `403` or `404`.
+- Enforce user ownership on every protected form and response route. A missing resource and another user's resource both return `404`. Those two cases must be indistinguishable to the caller. Other authorization failures on an owned resource keep their explicitly defined status and error code.
 - Keep the UI minimal, fast, and Tally-inspired: white canvas, crisp typography, generous whitespace, subtle borders, zero clutter.
 - Work one milestone at a time.
 - Do not claim typecheck, build, or tests passed unless that run was actually seen.

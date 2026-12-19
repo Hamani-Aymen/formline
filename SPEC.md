@@ -26,7 +26,7 @@ See [AGENTS.md](AGENTS.md) and [PRINCIPLES.md](PRINCIPLES.md).
 
 - Strict TypeScript everywhere (`strict: true`, `noUncheckedIndexedAccess: true`, no `any`, no suppressed errors).
 - Never run `git commit`, `git push`, or production database migrations automatically. Present diffs for manual human review and commit.
-- Validate every API payload with Zod and enforce user ownership on every protected form/response route (`403`/`404` for non-owners).
+- Validate every API payload with Zod. Owner-scoped form and response requests return `404` when the resource does not exist or does not belong to the authenticated user. Those two cases must be indistinguishable to the caller. Other authorization failures on an owned resource keep their explicitly defined status and error code.
 - Keep UI minimal, fast, and Tally-inspired: white canvas, crisp typography, generous whitespace, subtle borders, zero clutter.
 - Work one milestone at a time. Verify typecheck, lint, build, and tests before finishing each milestone. Do not claim a check passed unless that run was actually seen.
 
@@ -71,11 +71,11 @@ Public slug rules:
 - Deleting an ordinary form deletes the form. The `FormSlug` row stays, unlinked, and that slug is never reused. An old public URL must not later open a different form.
 - A form is canonical when its linked `FormSlug.reserved` is `true`. Application code identifies canonical forms that way. It does not match by title or slug string.
 - Canonical forms stay published and cannot be deleted or unpublished. They remain editable. Other demo-owned forms can still be unpublished or deleted. If a canonical form is missing from the database, reseed recreates it on the reserved `FormSlug` row.
-- `DELETE /api/forms/:id` and any `PUT /api/forms/:id` that sets `status` away from `PUBLISHED` reject a canonical form with HTTP `403` and error code `CANONICAL_FORM_PROTECTED`. The handler establishes ownership first. A non-owner gets the existing non-owner `403` or `404` and does not learn whether the form is canonical. The canonical check then runs after the form `FOR UPDATE` lock, in the same transaction.
+- `DELETE /api/forms/:id` and any `PUT /api/forms/:id` that sets `status` away from `PUBLISHED` reject a canonical form with HTTP `403` and error code `CANONICAL_FORM_PROTECTED`. Ownership enforcement, the form `FOR UPDATE` lock, and the canonical check belong to the same transaction. The handler establishes ownership first. A non-owner, and a request for a missing form, get `404`. Those responses must not reveal whether a form is canonical. The handler never returns `CANONICAL_FORM_PROTECTED` from a check that ran before ownership is established. The canonical check then runs after the form `FOR UPDATE` lock.
 - This protection is application-level. The database does not enforce it.
 - Deleting a form cascades to its fields and submissions, including extra visitor submissions on that form. Reseed does not delete submissions.
 - A future user-delete cascade may delete forms. Database triggers reject `DELETE` and `TRUNCATE` on `FormSlug`. Unlinked slug rows remain occupied.
-- Duplicate creates a new form with its own globally unique slug and new field ids.
+- Duplicate creates a new form with its own globally unique slug and new field ids. The new `FormSlug` has `reserved = false`, the duplicate starts as `DRAFT`, and `isCanonical` is `false`. Duplicating a canonical form does not copy canonical protection.
 - Milestone 1 inserts the two reserved `FormSlug` rows and the seed forms. Reserved-slug rejection on create is enforced when the first create route lands in Milestone 2.
 
 Field and submission integrity:
@@ -105,32 +105,54 @@ Keep the four milestones below. Do not split Milestone 1 into M1a, M1b, and M1c.
 
 ### Milestone 1 — Foundation, auth, seed and CI
 
+Milestone 1 stays one milestone. Implement it as three vertical modules, in this order. Each module needs its own owner authorization. Docs OK is not module OK. Review each module, then do one last review of the whole milestone. CI starts in module 1 and expands with modules 2 and 3.
+
+Public form filling is out of scope for Milestone 1. The finished Milestone 1 app is still one container: Express serves the built Angular app.
+
+#### Module 1 — Platform and Persistence Foundation
+
 - Scaffold `/server`, `/client`, `Dockerfile`, `docker-compose.yml`, `.env.example`, `render.yaml`, `.github/workflows/ci.yml`, `.github/dependabot.yml`, `.github/pull_request_template.md`, `session-logs/.gitkeep`. `AGENTS.md` already exists.
-- Auth endpoints: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, plus `GET /api/health`.
+- Pin the locked runtime, framework, and dependency versions. Configure Prisma 7, generate the client, and create the full schema, including the hand-written `FormSlug` migration.
 - `GET /api/health` is readiness: the process is up and the database responds. Docker `HEALTHCHECK` uses this endpoint. This MVP has no separate process-only liveness endpoint.
+- Module 1 Docker image runs the server as a non-root user, generates the Prisma client during build, and uses that health check. The Angular production build and production CSP land in module 3.
+- Initial CI, Dependabot, and the PR template.
+- Review: schema, migration, application startup, database connectivity, Docker, and initial CI.
+
+#### Module 2 — Demo Data and Seed Lifecycle
+
 - Idempotent seed (`server/prisma/seed.ts`): creates demo account `demo@formline.app` / `FormlineDemo2026!` with **2 realistic published forms**:
   1. _Product Feedback Survey_ (slug `product-feedback-survey`, 6 varied sample submissions)
   2. _Beta Waitlist_ (slug `beta-waitlist`, 4 sample submissions)
+- Seed follows the seed contract: Read Committed, reserved-slug insert and lock, canonical form lock, concurrent recreate, preservation of extra demo data and non-demo users, and restoration of canonical forms to `PUBLISHED`.
+- Write the shared password-hashing helper in this module: Unicode NFC, then Argon2id with the locked parameters. Seed uses that helper for the demo password.
+- Review: fixtures, idempotency, transaction isolation, concurrency, preservation, and restoration.
+
+#### Module 3 — Authentication and Authenticated Application Shell
+
+- Auth endpoints: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`.
+- Password validation, blocklist, server-side PostgreSQL sessions, cookie security, Origin validation, `X-Formline-Request`, and rate limiting.
+- Register, login, and dummy unknown-email verification import the module 2 password-hashing helper. Module 3 must not copy NFC or Argon2id hashing.
 - Frontend: Clean Login and Register pages. Register shows **At least 15 characters**. Login has a 1-click **"Use Demo Account"** button that prefills the demo credentials and does not auto-login. Protected `/dashboard` shell with Logout.
+- Add the Angular production build to the Docker image and enable the production CSP that works with that built app.
 - API tests for health, register/login/me/logout, and the Milestone 1 security checks in [docs/ai/M1-verification.md](docs/ai/M1-verification.md).
-- Public form filling is out of scope for Milestone 1.
+- Review: authentication security, session lifecycle, UI behavior, route protection, Docker client build, CSP, and logout.
 
 ### Milestone 2 — Form builder and forms API
 
 - Forms CRUD API (all authenticated and owner-scoped):
   - `GET /api/forms` (list user's forms with response counts, public slug from `FormSlug`, and server-derived `isCanonical` from `FormSlug.reserved`)
   - `POST /api/forms` (create blank form with a globally unique slug)
-  - `GET /api/forms/:id` (get form + ordered fields + public slug from `FormSlug` + server-derived `isCanonical` from `FormSlug.reserved`)
-  - `PUT /api/forms/:id` (lock the form row, then update title, description, thankYouMessage, status, and full ordered fields list atomically; existing fields keep their ids; new fields omit `id`; reject foreign, unknown, or duplicate field ids; reject unpublish of the two canonical demo forms)
-  - `POST /api/forms/:id/duplicate` (clone form + fields as DRAFT with a new globally unique slug and new field ids)
-  - `DELETE /api/forms/:id` (delete the form and cascade fields and submissions; leave the `FormSlug` row in place; reject delete of the two canonical demo forms)
+  - `GET /api/forms/:id` (get form + ordered fields + public slug from `FormSlug` + server-derived `isCanonical` from `FormSlug.reserved`; a missing form or a non-owner gets `404`)
+  - `PUT /api/forms/:id` (lock the form row, then update title, description, thankYouMessage, status, and full ordered fields list atomically; existing fields keep their ids; new fields omit `id`; reject foreign, unknown, or duplicate field ids; reject unpublish of a canonical form (`isCanonical`); a missing form or a non-owner gets `404`)
+  - `POST /api/forms/:id/duplicate` (clone form + fields as DRAFT with a new globally unique slug and new field ids; the new `FormSlug` has `reserved = false` and `isCanonical` is `false`)
+  - `DELETE /api/forms/:id` (delete the form and cascade fields and submissions; leave the `FormSlug` row in place; reject delete of a canonical form (`isCanonical`); a missing form or a non-owner gets `404`)
 - Frontend Builder (`/forms/:id/edit`):
   - Minimal Notion/Tally document canvas: inline editable form title and description.
   - Add blocks via `+ Add block` button or `/` slash-command menu (all 9 field types).
   - Per-block controls: inline label, placeholder, options editor (for choice/checkbox/dropdown), Required toggle, up/down or drag-and-drop reorder, duplicate, delete.
   - Editable Thank You message at the bottom.
-  - Top bar: Save status indicator, **Preview** modal/mode, **Publish / Unpublish** toggle, and **Copy public link** button once published. Canonical demo forms have no Unpublish or Delete control.
-- API tests for full Forms CRUD and ownership isolation (User B cannot read, edit, or delete User A's forms).
+  - Top bar: Save status indicator, **Preview** modal/mode, **Publish / Unpublish** toggle, and **Copy public link** button once published. Canonical forms (`isCanonical`) have no Unpublish or Delete control.
+- API tests for full Forms CRUD and ownership isolation. A missing form and User A's form both return `404` to User B. Those two responses must be indistinguishable.
 
 ### Milestone 3 — Public form submission, dashboard and responses
 
@@ -142,9 +164,9 @@ Keep the four milestones below. Do not split Milestone 1 into M1a, M1b, and M1c.
   - `GET /api/forms/:id/submissions/export.csv` (RFC-4180 CSV download; column identity is `(fieldId, snapshot label)`; historical columns follow earliest `submittedAt`, then submission `id`, then snapshot `order`; duplicate display labels get ` (2)`, ` (3)`, …)
 - Frontend:
   - **Public Form Page (`/f/:slug`):** Clean, centered, mobile-responsive form with inline validation errors, loading state on submit, custom Thank You screen, and subtle "Built with Formline" footer.
-  - **Dashboard (`/dashboard`):** Form cards/list showing title, Draft/Published badge, response count, last updated, "+ New Form" button, quick Edit / Responses / Copy Link / Duplicate / Delete actions. The two canonical demo forms have no Delete or Unpublish action.
+  - **Dashboard (`/dashboard`):** Form cards/list showing title, Draft/Published badge, response count, last updated, "+ New Form" button, quick Edit / Responses / Copy Link / Duplicate / Delete actions. Canonical forms (`isCanonical`) have no Delete or Unpublish action.
   - **Responses Page (`/forms/:id/responses`):** Summary stats (total responses, last submitted), clean responses table, empty state with Copy Link CTA, and **Export CSV** button.
-- API tests for public submission validation (missing required, invalid email, draft rejection), CSV export, ownership checks, and historical submissions remaining readable from `fieldsSnapshot` after field edits or deletes.
+- API tests for public submission validation (missing required, invalid email, draft rejection), CSV export, ownership checks, and historical submissions remaining readable from `fieldsSnapshot` after field edits or deletes. Owner-scoped submission and CSV requests return `404` for a missing form and for another user's form. Those two responses must be indistinguishable.
 
 ### Milestone 4 — Polish, docs and production deploy
 
@@ -163,7 +185,7 @@ Keep the four milestones below. Do not split Milestone 1 into M1a, M1b, and M1c.
 ## 7. Seed contract
 
 - Seed must run in one transaction at PostgreSQL Read Committed isolation. The Prisma interactive transaction sets that level explicitly. The later `FOR UPDATE` statement can then see a reserved slug row committed by a competing seed.
-- If the stored demo password hash does not already verify, seed computes the replacement Argon2id hash before that transaction starts. The transaction only writes the hash.
+- If the stored demo password hash does not already verify, seed computes the replacement Argon2id hash with the shared password-hashing helper before that transaction starts. The transaction only writes the hash.
 - Seed first inserts the two reserved `FormSlug` rows with `INSERT … ON CONFLICT (slug) DO NOTHING`. It does not upsert those rows. A later statement in the same transaction locks them.
 - Seed must not catch a unique violation and continue in the same transaction. PostgreSQL leaves that transaction aborted unless the error is handled through a savepoint.
 - Seed then locks those reserved `FormSlug` rows with `SELECT … FOR UPDATE`, in slug order `beta-waitlist` then `product-feedback-survey`. Those rows exist even when a canonical form is missing, so two seed runs cannot both recreate the same fixture.
@@ -257,6 +279,7 @@ The Docker build runs `prisma generate` inside the image.
 - Compare the whole password against a local common-password blocklist
 - Ordinary users cannot register or change to `FormlineDemo2026!`
 - Hash with Argon2id using the `argon2` package
+- Milestone 1 module 2 writes one shared password-hashing helper for NFC and Argon2id. Seed, register, login, and dummy unknown-email verification use that helper. Later modules import it. They do not copy it.
 - Baseline parameters: memory 19456 KiB, time cost 2, parallelism 1, then benchmark on the deploy host
 - If the email is unknown at login, still run a dummy Argon2 verify
 - Milestone 1 must prove `argon2@0.45.3` installs and hashes on Node 26.15.1 in local development and in the Docker image
