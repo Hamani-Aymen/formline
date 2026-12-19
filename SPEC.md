@@ -157,8 +157,10 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
 ## 7. Seed contract
 
 - Seed runs in one transaction.
-- Before updating canonical forms, fields, or the ten canonical sample submissions, seed locks the existing canonical `Form` rows with `SELECT … FOR UPDATE`, in slug order `beta-waitlist` then `product-feedback-survey`. A missing canonical form has no row to lock; seed recreates it on the reserved `FormSlug`.
-- Those `FOR UPDATE` locks serialize seed against public submissions that hold `FOR SHARE` on the same form rows.
+- Seed first inserts the two reserved `FormSlug` rows if they are missing. Unique `FormSlug.slug` serializes that insert.
+- Seed then locks those reserved `FormSlug` rows with `SELECT … FOR UPDATE`, in slug order `beta-waitlist` then `product-feedback-survey`. Those rows exist even when a canonical form is missing, so two seed runs cannot both recreate the same fixture.
+- After the slug locks, seed locks any existing canonical `Form` rows with `SELECT … FOR UPDATE`, in the same slug order, before updating canonical forms, fields, or the ten canonical sample submissions. A missing canonical form has no `Form` row to lock; seed recreates it on the reserved `FormSlug`.
+- The `Form` `FOR UPDATE` locks serialize seed against public submissions that hold `FOR SHARE` on the same form rows. The `FormSlug` locks serialize concurrent seed runs.
 - Natural keys:
   - Demo user: normalized email `demo@formline.app`
   - Form slugs: `FormSlug` rows `product-feedback-survey` and `beta-waitlist` with `reserved = true`
@@ -217,7 +219,7 @@ TypeScript uses `strict: true` and `noUncheckedIndexedAccess: true`. ESLint trea
 
 CI runs typecheck, lint, build, API tests, `npm audit`, and gitleaks against a disposable PostgreSQL 16 database. Milestone 1 adds `.github/pull_request_template.md`.
 
-API tests start from a freshly created disposable database, or roll back one transaction per test. They never `TRUNCATE`. `TRUNCATE User CASCADE` or `TRUNCATE Form CASCADE` does not remove `FormSlug` rows, because `Form` references `FormSlug` and `FormSlug` does not reference `Form`. Leftover slug rows then collide with later tests. A cleanup that includes `FormSlug` fails on the reject trigger. Clearing a local development database uses `prisma migrate reset`, which drops and recreates the schema.
+API tests use one freshly created disposable PostgreSQL 16 database per CI run. Tests create unique data, including emails and form titles. They never `TRUNCATE`. `TRUNCATE User CASCADE` or `TRUNCATE Form CASCADE` does not remove `FormSlug` rows, because `Form` references `FormSlug` and `FormSlug` does not reference `Form`. Leftover slug rows then collide with later tests. A cleanup that includes `FormSlug` fails on the reject trigger. Rolling back one transaction per test isolates a case only when the code under test uses that same transaction-scoped client. An HTTP test server with its own Prisma pool does not join an outer test transaction. Clearing a local development database uses `prisma migrate reset`, which drops and recreates the schema.
 
 The Docker build runs `prisma generate` inside the image.
 
