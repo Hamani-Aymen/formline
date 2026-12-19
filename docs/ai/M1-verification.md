@@ -4,36 +4,50 @@ Status: not run. Actual result and PASS/FAIL stay empty until the owner executes
 
 Milestone 1 scope: foundation, auth, seed, CI, login/register, demo credential prefill, dashboard shell. Public form filling is out of scope.
 
-| Check                        | Expected result                                                                                                                                                          | Actual result | Evidence | PASS/FAIL |
-| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- | -------- | --------- |
-| Health                       | `GET /api/health` reports DB connectivity                                                                                                                                |               |          |           |
-| Register                     | Valid 15+ character password creates a user and session cookie                                                                                                           |               |          |           |
-| Register length              | Password shorter than 15 characters after NFC is rejected                                                                                                                |               |          |           |
-| Register blocklist           | Common password and `FormlineDemo2026!` are rejected for ordinary users                                                                                                  |               |          |           |
-| Password hashing             | Stored hashes are Argon2id encoded strings from `argon2@0.45.3`                                                                                                          |               |          |           |
-| Login                        | Valid credentials create a new session and set the cookie                                                                                                                |               |          |           |
-| Unknown email                | Login returns a generic error and still performs a dummy hash                                                                                                            |               |          |           |
-| Failed login limit           | 10 failed logins / 15 minutes / IP are limited; successful logins do not count                                                                                           |               |          |           |
-| Account login throttle       | 10 failed logins / 15 minutes / `(IP, normalized email)` are limited; another IP can still sign in as demo                                                               |               |          |           |
-| Register limit               | 5 registrations / hour / IP are limited                                                                                                                                  |               |          |           |
-| Current user                 | `GET /api/auth/me` returns the signed-in user                                                                                                                            |               |          |           |
-| Unauthenticated              | Protected routes reject missing sessions                                                                                                                                 |               |          |           |
-| Logout                       | Logout deletes the server session and clears the cookie                                                                                                                  |               |          |           |
-| Cookie flags                 | Production cookie uses `__Host-formline_session`, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`                                                            |               |          |           |
-| Session storage              | Postgres stores a token hash, not the bearer token                                                                                                                       |               |          |           |
-| Idle timeout                 | Session older than 24 hours idle is rejected; `lastSeenAt` updates at most every 5 minutes                                                                               |               |          |           |
-| Absolute timeout             | Session older than 7 days is rejected even if recently used                                                                                                              |               |          |           |
-| Origin check                 | Mutating request with missing or foreign `Origin` is rejected                                                                                                            |               |          |           |
-| Request header               | State-changing API request missing `X-Formline-Request: 1` is rejected                                                                                                   |               |          |           |
-| Zod rejection                | Malformed auth payload is rejected                                                                                                                                       |               |          |           |
-| Seed                         | Seed is transactional and idempotent; restores two canonical forms and 6 + 4 submissions; preserves extra demo-owned forms and submissions; leaves other users unchanged |               |          |           |
-| Demo prefill                 | **Use Demo Account** fills credentials and does not auto-login                                                                                                           |               |          |           |
-| Dashboard shell              | Signed-in user can open `/dashboard` and log out                                                                                                                         |               |          |           |
-| Prisma config                | `npx prisma generate` loads `server/prisma7.config.ts`                                                                                                                   |               |          |           |
-| Argon2 install               | `argon2@0.45.3` installs and hashes on Node 26.15.1 locally and in Docker                                                                                                |               |          |           |
-| CSP                          | Built Angular app loads with the production CSP                                                                                                                          |               |          |           |
-| CI database                  | API tests use disposable PostgreSQL 16, not production                                                                                                                   |               |          |           |
-| Typecheck, lint, test, build | All four commands succeed                                                                                                                                                |               |          |           |
+| Check                        | Expected result                                                                                                                                              | Actual result | Evidence | PASS/FAIL |
+| ---------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------- | -------- | --------- |
+| Health                       | `GET /api/health` reports process readiness and DB connectivity                                                                                              |               |          |           |
+| Register                     | Valid 15+ character password creates a user and session cookie                                                                                               |               |          |           |
+| Register conflict            | Register with an existing normalized email returns `409`                                                                                                     |               |          |           |
+| Email normalization          | Register and login treat trimmed mixed-case email as the same account                                                                                        |               |          |           |
+| Register length              | Password shorter than 15 characters after NFC is rejected                                                                                                    |               |          |           |
+| Register max length          | Password longer than 128 characters after NFC is rejected                                                                                                    |               |          |           |
+| NFC equivalence              | Composed and decomposed Unicode forms of the same password authenticate after NFC                                                                            |               |          |           |
+| Register blocklist           | Common password and `FormlineDemo2026!` are rejected for ordinary users                                                                                      |               |          |           |
+| Password hashing             | Stored hashes are Argon2id encoded strings from `argon2@0.45.3`                                                                                              |               |          |           |
+| Login                        | Valid credentials create a new session and set the cookie                                                                                                    |               |          |           |
+| Unknown email                | Login returns a generic error and still performs a dummy hash                                                                                                |               |          |           |
+| Failed login limit           | 10 failed logins / 15 minutes / IP are limited; successful logins do not count                                                                               |               |          |           |
+| Account login throttle       | 10 failed logins / 15 minutes / `(IP, normalized email)` are limited; another IP can still sign in as demo                                                   |               |          |           |
+| Register limit               | 5 registrations / hour / IP are limited                                                                                                                      |               |          |           |
+| Current user                 | `GET /api/auth/me` returns the signed-in user                                                                                                                |               |          |           |
+| Unauthenticated              | Protected routes reject missing sessions                                                                                                                     |               |          |           |
+| Logout                       | Logout deletes the server session and clears the cookie                                                                                                      |               |          |           |
+| Cookie flags                 | Production cookie uses `__Host-formline_session`, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`                                                |               |          |           |
+| Session storage              | Postgres stores a token hash, not the bearer token                                                                                                           |               |          |           |
+| Idle timeout                 | Session older than 24 hours idle is rejected; `lastSeenAt` updates at most every 5 minutes                                                                   |               |          |           |
+| Absolute timeout             | Session older than 7 days is rejected even if recently used                                                                                                  |               |          |           |
+| Expired-session cleanup      | An expired or idle session is rejected and its row is deleted when encountered                                                                               |               |          |           |
+| Origin check                 | Mutating request with missing or foreign `Origin` is rejected                                                                                                |               |          |           |
+| Request header               | State-changing API request missing `X-Formline-Request: 1` is rejected                                                                                       |               |          |           |
+| Body limit                   | Auth JSON body larger than 100kb is rejected                                                                                                                 |               |          |           |
+| Zod rejection                | Malformed auth payload is rejected                                                                                                                           |               |          |           |
+| Error bodies                 | API errors do not include stack traces                                                                                                                       |               |          |           |
+| Log redaction                | Logs do not contain passwords, cookies, session tokens, or raw session ids                                                                                   |               |          |           |
+| Seed                         | After extra demo forms, extra submissions, and a non-demo user exist, reseed restores canonical fixtures, preserves extras, and leaves other users unchanged |               |          |           |
+| Seed field keys              | Reseed keeps canonical `FormField.seedKey` values and field ids; restored submissions still match those field ids                                            |               |          |           |
+| Demo reserved slugs          | Seed creates `DEMO_RESERVED` rows for `product-feedback-survey` and `beta-waitlist`                                                                          |               |          |           |
+| Slug namespace               | Inserting a duplicate `FormSlug.slug` fails at the database                                                                                                  |               |          |           |
+| Demo prefill                 | **Use Demo Account** fills credentials and does not auto-login                                                                                               |               |          |           |
+| Dashboard shell              | Signed-in user can open `/dashboard` and log out                                                                                                             |               |          |           |
+| Prisma config                | `npx prisma generate` loads `server/prisma7.config.ts`                                                                                                       |               |          |           |
+| Argon2 install               | `argon2@0.45.3` installs and hashes on Node 26.15.1 locally and in Docker                                                                                    |               |          |           |
+| Docker runtime               | Image runs as non-root, generates the Prisma client during build, and `HEALTHCHECK` hits `GET /api/health`                                                   |               |          |           |
+| Generated client ignore      | `server/generated/` is ignored by git                                                                                                                        |               |          |           |
+| CSP                          | Built Angular app loads with the production CSP                                                                                                              |               |          |           |
+| CI database                  | API tests use disposable PostgreSQL 16, not production                                                                                                       |               |          |           |
+| CI extras                    | CI runs `npm audit` and gitleaks; Dependabot config and PR template exist                                                                                    |               |          |           |
+| Typecheck, lint, test, build | All four commands succeed                                                                                                                                    |               |          |           |
 
 ## Owner commands
 
@@ -53,6 +67,7 @@ npm view pg@8.23.1 version
 npm view dotenv@18.0.10 version
 npm view prisma dist-tags
 npm view express dist-tags
+docker pull node:26.15.1-bookworm-slim
 ```
 
 Milestone 1 commands will be added here when the scaffold exists. Until then, typecheck, lint, test, and build cannot run.
@@ -61,11 +76,17 @@ Milestone 1 commands will be added here when the scaffold exists. Until then, ty
 
 Milestone 1 has auth routes only. These checks wait until the matching endpoints exist:
 
-| Check        | Milestone | Expected result                                                                           |
-| ------------ | --------- | ----------------------------------------------------------------------------------------- |
-| Ownership    | 2         | User B cannot read, edit, or delete User A's forms                                        |
-| Demo lockout | 2+        | Demo user cannot change email, change password, or delete itself, once those routes exist |
-| Public slug  | 3         | `/f/:slug` and `GET /api/public/forms/:slug` resolve one published form                   |
+| Check                    | Milestone | Expected result                                                                                 |
+| ------------------------ | --------- | ----------------------------------------------------------------------------------------------- |
+| Ownership                | 2         | User B cannot read, edit, or delete User A's forms                                              |
+| Demo lockout             | 2+        | Demo user cannot change email, change password, or delete itself, once those routes exist       |
+| Slug suffix              | 2         | A colliding title slug gets a 4-character suffix                                                |
+| Reserved slug create     | 2         | Ordinary create cannot take `product-feedback-survey` or `beta-waitlist`                        |
+| Slug immutable           | 2         | `PUT /api/forms/:id` cannot change `slug`                                                       |
+| Ordinary slug retire     | 2         | Deleting an ordinary form retires its slug; the slug cannot be reused                           |
+| Demo slug stays reserved | 2         | Deleting a canonical demo form leaves the slug `DEMO_RESERVED`; reseed can recreate the fixture |
+| Public slug              | 3         | `/f/:slug` and `GET /api/public/forms/:slug` resolve one published form                         |
+| Submission snapshot      | 3         | After a field is edited or deleted, the original submission still renders from `fieldsSnapshot` |
 
 ## What these checks cannot see
 
