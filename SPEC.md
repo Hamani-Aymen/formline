@@ -36,25 +36,29 @@ IDs use Prisma `uuid(7)`.
 
 - `User`: `id`, `email` (unique, stored trimmed and lowercased), `name`, `passwordHash`, `createdAt`
 - `Session`: `id`, `userId` (FK → User, cascade), `tokenHash` (unique SHA-256 of the bearer token), `createdAt`, `lastSeenAt`, `expiresAt`
-- `Form`: `id`, `userId` (FK → User, cascade), `title`, `description?`, `status` (`DRAFT` | `PUBLISHED`), `thankYouMessage`, `createdAt`, `updatedAt`
-  - `Form` has no `slug` column. The public slug lives only on `FormSlug`. See [ADR-001](docs/adr/ADR-001-public-form-slugs.md).
-- `FormSlug`: `slug` (primary key), `state` (`DEMO_RESERVED` | `ACTIVE` | `RETIRED`), `formId?` (unique when present, FK → Form, `ON DELETE RESTRICT`)
+- `Form`: `id`, `userId` (FK → User, cascade), `formSlugId` (required, unique, FK → FormSlug, `ON DELETE RESTRICT`), `title`, `description?`, `status` (`DRAFT` | `PUBLISHED`), `thankYouMessage`, `createdAt`, `updatedAt`
+  - `Form` has no `slug` string column. The public slug lives only on `FormSlug`. See [ADR-001](docs/adr/ADR-001-public-form-slugs.md).
+  - Every form has exactly one `FormSlug` row.
+- `FormSlug`: `id`, `slug` (unique), `state` (`DEMO_RESERVED` | `ACTIVE` | `RETIRED`), `formId?` (unique when present, FK → Form, `ON DELETE RESTRICT`)
   - This table is the only slug identity and uniqueness namespace.
   - Demo reserved slugs: `product-feedback-survey`, `beta-waitlist`.
-  - Database checks: `ACTIVE` requires `formId`; `RETIRED` requires `formId` null; `DEMO_RESERVED` may have `formId` set or null.
+  - Same-row database checks, written in migration SQL: `ACTIVE` requires `formId`; `RETIRED` requires `formId` null; `DEMO_RESERVED` may have `formId` set or null.
+  - Those checks are deferred to commit so create can insert both rows in one transaction.
 - `FormField`: `id`, `formId` (FK → Form, cascade), `type` (`SHORT_TEXT` | `LONG_TEXT` | `EMAIL` | `NUMBER` | `MULTIPLE_CHOICE` | `CHECKBOXES` | `DROPDOWN` | `RATING` | `HEADING`), `label`, `placeholder?`, `required` (boolean), `options` (Json?, `string[]` for choice/dropdown fields), `order` (Int), `seedKey?` (unique per form when present)
 - `Submission`: `id`, `formId` (FK → Form, cascade), `answers` (Json, keyed by `fieldId`), `fieldsSnapshot` (Json, immutable copy of the fields at submit time), `submittedAt`, `seedKey?` (unique per form when present)
 
 Public slug rules:
 
-- `/f/:slug` and `GET /api/public/forms/:slug` resolve through `FormSlug.slug` to `FormSlug.formId`.
+- `/f/:slug` and `GET /api/public/forms/:slug` resolve through unique `FormSlug.slug` to the linked form.
+- `GET /api/forms` and `GET /api/forms/:id` return the slug from `FormSlug`.
 - Public lookup succeeds only when the linked form exists and is `PUBLISHED`, and `FormSlug.state` is `ACTIVE` or linked `DEMO_RESERVED`. Unlinked `DEMO_RESERVED` and `RETIRED` return `404`.
-- PostgreSQL primary key `FormSlug.slug` is the only uniqueness constraint for reserved, active, and retired slugs.
-- Create order in one transaction: insert `Form`, then insert or update `FormSlug` with that `formId`.
+- PostgreSQL unique constraint `FormSlug.slug` is the only uniqueness namespace for reserved, active, and retired slugs.
+- Create order in one transaction: insert `FormSlug`, insert `Form` with `formSlugId`, then set `FormSlug.formId`. Deferred checks validate the finished pair at commit.
+- On a `FormSlug.slug` unique conflict, roll back and retry the whole transaction with a new suffix. Do not continue inside an aborted transaction. Retry at most 8 times. Do not retry unrelated database errors.
 - Requested slug derivation: NFC, trim, lowercase, replace each run of characters outside `[a-z0-9]` with `-`, collapse repeated hyphens, trim hyphens. An empty result becomes `form`. Titles with no ASCII letters or digits, including non-Latin titles, become `form`.
 - The final slug, including any suffix, is at most 64 characters. If a suffix is needed, shorten the base so `base-suffix` fits, then trim a trailing hyphen on the base.
 - If the requested slug is taken, reserved, or retired, append `-` plus 4 lowercase alphanumeric characters from a CSPRNG. Retry at most 8 times, then reject the create.
-- Concurrent creates retry after a `FormSlug` primary-key conflict, within the same retry bound.
+- Concurrent creates use the same whole-transaction retry bound after a `FormSlug.slug` unique conflict.
 - Ordinary creates and duplicates cannot use a `DEMO_RESERVED` slug.
 - A form slug is fixed at creation. `PUT /api/forms/:id` does not change it.
 - Deleting an ordinary form sets its `FormSlug.state` to `RETIRED` and clears `formId` in the same transaction, then deletes the form. Retired slugs are never reused.
@@ -67,6 +71,7 @@ Public slug rules:
 Field and submission integrity:
 
 - `PUT /api/forms/:id` matches existing fields by `id` and keeps those ids. New fields receive new ids. Fields omitted from the payload are deleted.
+- `PUT` rejects a field `id` that belongs to another form, and rejects duplicate field ids in the same payload.
 - Canonical seed fields use fixed ids and stable `seedKey` values. Reseed upserts those fields by id.
 - If a canonical demo form was hard-deleted, reseed recreates the form, reattaches the reserved slug, and recreates the canonical fields with the same fixed ids.
 - Each submission stores `answers` and `fieldsSnapshot` in the same transaction, using the same published field definition that passed validation.
@@ -74,7 +79,9 @@ Field and submission integrity:
 - Respondent submissions are immutable. Form edits, reorders, and field deletes do not change stored answers or snapshots.
 - Seed restoration may update only the ten canonical sample submissions identified by `seedKey`.
 - Responses and CSV export read `fieldsSnapshot`.
-- CSV headers are the current fields in current order, followed by labels that appear only in older snapshots.
+- CSV column identity is `(fieldId, snapshot label)`.
+- CSV headers use the snapshot label. If two columns would share a display label, later columns append ` (2)`, ` (3)`, and so on, in first-seen order.
+- Header order is current fields in current order, then `(fieldId, snapshot label)` pairs that appear only in older snapshots.
 
 The full schema is created in Milestone 1 because the Milestone 1 seed creates users, forms, fields, and submissions. Login creates sessions.
 
@@ -84,7 +91,7 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
 
 - Scaffold `/server`, `/client`, `Dockerfile`, `docker-compose.yml`, `.env.example`, `render.yaml`, `.github/workflows/ci.yml`, `.github/dependabot.yml`, `.github/pull_request_template.md`, `session-logs/.gitkeep`. `AGENTS.md` already exists.
 - Auth endpoints: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, plus `GET /api/health`.
-- `GET /api/health` is readiness: the process is up and the database responds. Docker `HEALTHCHECK` uses this endpoint.
+- `GET /api/health` is readiness: the process is up and the database responds. Docker `HEALTHCHECK` uses this endpoint. This MVP has no separate process-only liveness endpoint.
 - Idempotent seed (`server/prisma/seed.ts`): creates demo account `demo@formline.app` / `FormlineDemo2026!` with **2 realistic published forms**:
   1. _Product Feedback Survey_ (slug `product-feedback-survey`, 6 varied sample submissions)
   2. _Beta Waitlist_ (slug `beta-waitlist`, 4 sample submissions)
@@ -95,10 +102,10 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
 ### Milestone 2 — Form builder and forms API
 
 - Forms CRUD API (all authenticated and owner-scoped):
-  - `GET /api/forms` (list user's forms with response counts)
+  - `GET /api/forms` (list user's forms with response counts and public slug from `FormSlug`)
   - `POST /api/forms` (create blank form with a globally unique slug)
-  - `GET /api/forms/:id` (get form + ordered fields)
-  - `PUT /api/forms/:id` (update title, description, thankYouMessage, status, and full ordered fields list atomically; existing fields keep their ids)
+  - `GET /api/forms/:id` (get form + ordered fields + public slug from `FormSlug`)
+  - `PUT /api/forms/:id` (update title, description, thankYouMessage, status, and full ordered fields list atomically; existing fields keep their ids; reject foreign or duplicate field ids)
   - `POST /api/forms/:id/duplicate` (clone form + fields as DRAFT with a new globally unique slug and new field ids)
   - `DELETE /api/forms/:id` (update `FormSlug`, then delete the form and cascade fields and submissions)
 - Frontend Builder (`/forms/:id/edit`):
@@ -116,7 +123,7 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
   - `POST /api/public/forms/:slug/submissions` (validates required fields, email/number/option types against the form's schema on the server, stores answers and `fieldsSnapshot`)
 - Responses API (authenticated and owner-scoped):
   - `GET /api/forms/:id/submissions` (paginated/ordered list)
-  - `GET /api/forms/:id/submissions/export.csv` (RFC-4180 CSV download; headers are current fields in current order, then labels that appear only in older snapshots)
+  - `GET /api/forms/:id/submissions/export.csv` (RFC-4180 CSV download; column identity is `(fieldId, snapshot label)`; duplicate display labels get ` (2)`, ` (3)`, …)
 - Frontend:
   - **Public Form Page (`/f/:slug`):** Clean, centered, mobile-responsive form with inline validation errors, loading state on submit, custom Thank You screen, and subtle "Built with Formline" footer.
   - **Dashboard (`/dashboard`):** Form cards/list showing title, Draft/Published badge, response count, last updated, "+ New Form" button, quick Edit / Responses / Copy Link / Duplicate / Delete actions.
@@ -188,6 +195,7 @@ Pin exact versions. Do not use ranges. Do not install Prisma 8 release candidate
 - PostgreSQL `16`
 - Docker base image `node:26.15.1-bookworm-slim`
 - Recorded image digest after the owner pull: `sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214`
+- Milestone 1 `Dockerfile` pins `FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214`
 
 If Node 26 fails on Render with native addons or Prisma, stop and ask the owner before changing the runtime pin.
 
@@ -206,6 +214,7 @@ The Docker build runs `prisma generate` inside the image.
 - Config file: `server/prisma7.config.ts`
 - Config import for this Prisma 7-only repo: `prisma/config`
 - Milestone 1 must confirm `npx prisma generate` loads `prisma7.config.ts`. If it does not, stop and ask
+- `FormSlug` state checks live in migration SQL as deferred `CHECK` constraints. A Prisma enum alone does not enforce `state` against nullable `formId`.
 - Generated client output: `server/generated/prisma`
 - `server/generated/` stays out of git and out of the Docker build context. The image build generates the client.
 - Construct `PrismaClient` with `PrismaPg`. Bare `new PrismaClient()` is invalid
