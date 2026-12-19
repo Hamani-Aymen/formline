@@ -40,8 +40,9 @@ Milestone 1 scope: foundation, auth, seed, CI, login/register, demo credential p
 | Slug namespace               | Inserting a duplicate `FormSlug.slug` fails at the database                                                                                                  |               |          |           |
 | Form slug link               | Inserting a `Form` without `formSlugId` fails; each form points at exactly one `FormSlug`; `FormSlug` has no `formId`                                        |               |          |           |
 | FormSlug never deleted       | Deleting a `Form` leaves its `FormSlug` row; deleting a referenced or unlinked `FormSlug` fails; `TRUNCATE` on `FormSlug` fails                              |               |          |           |
-| FormSlug reserved check      | `reserved = true` is rejected unless `slug` is `product-feedback-survey` or `beta-waitlist`                                                                  |               |          |           |
-| FormSlug immutable           | Updating `FormSlug.slug` or `FormSlug.reserved` fails                                                                                                        |               |          |           |
+| FormSlug reserved check      | Canonical slugs with `reserved = false` fail; any other slug with `reserved = true` fails                                                                    |               |          |           |
+| FormSlug immutable           | Updating `FormSlug.slug` or `FormSlug.reserved` to a different value fails; an upsert that writes the same values succeeds                                   |               |          |           |
+| FormSlug migration           | Hand-written migration applies on empty PostgreSQL 16; `FormSlug` reject triggers and the reserved-slug `CHECK` exist afterwards                             |               |          |           |
 | Canonical field ids          | Seed writes fixed canonical field ids; reseed keeps those ids                                                                                                |               |          |           |
 | Demo prefill                 | **Use Demo Account** fills credentials and does not auto-login                                                                                               |               |          |           |
 | Dashboard shell              | Signed-in user can open `/dashboard` and log out                                                                                                             |               |          |           |
@@ -50,7 +51,7 @@ Milestone 1 scope: foundation, auth, seed, CI, login/register, demo credential p
 | Docker runtime               | Image runs as non-root, generates the Prisma client during build, and `HEALTHCHECK` hits `GET /api/health`                                                   |               |          |           |
 | Generated client ignore      | `server/generated/` is ignored by git                                                                                                                        |               |          |           |
 | CSP                          | Built Angular app loads with the production CSP                                                                                                              |               |          |           |
-| CI database                  | API tests use disposable PostgreSQL 16, not production                                                                                                       |               |          |           |
+| CI database                  | API tests use disposable PostgreSQL 16, not production; tests never `TRUNCATE`                                                                               |               |          |           |
 | CI extras                    | CI runs `npm audit` and gitleaks; Dependabot config and PR template exist                                                                                    |               |          |           |
 | Typecheck, lint, test, build | All four commands succeed                                                                                                                                    |               |          |           |
 
@@ -104,6 +105,7 @@ Milestone 1 has auth routes only. These checks wait until the matching endpoints
 | Public slug              | 3         | `/f/:slug` and `GET /api/public/forms/:slug` resolve one published form; retired and unlinked reserved slugs return `404`                                                                       |
 | Submission snapshot      | 3         | After a field is edited or deleted, the original submission still renders from `fieldsSnapshot`                                                                                                 |
 | Submission definition    | 3         | Submission validation and `fieldsSnapshot` use one locked published field definition                                                                                                            |
+| Seed form lock           | 3+        | Reseed locks existing canonical `Form` rows `FOR UPDATE` in slug order before restoring canonical fields or sample submissions                                                                  |
 | CSV mixed snapshots      | 3         | CSV columns are keyed by `(fieldId, snapshot label)`; historical columns follow earliest `submittedAt`, then submission `id`, then snapshot `order`; duplicate display labels are disambiguated |
 
 ## What these checks cannot see
