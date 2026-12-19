@@ -24,25 +24,27 @@ A copied slug string on `Form` beside `FormSlug.slug` would create two sources o
 
 An optional `FormSlug.formId` alone does not guarantee that every form has a slug row.
 
+A later two-way design used both `Form.formSlugId` and `FormSlug.formId`, plus `ACTIVE` / `RETIRED` checks. Those two unique foreign keys can point at different rows. PostgreSQL `CHECK` constraints also cannot be deferred, so an immediate check rejects the create order that inserts `FormSlug` before the back-link is set.
+
 The demo seed uses the readable slugs `product-feedback-survey` and `beta-waitlist`. Those URLs must stay reserved for the demo fixtures, including after a visitor deletes a canonical demo form.
 
 ## Decision
 
 - Keep `/f/:slug` and the slug-only public API.
-- Use one `FormSlug` table. `FormSlug.slug` is unique and is the only slug identity and uniqueness namespace.
-- `Form` has no slug string column. `Form.formSlugId` is required and unique, and references `FormSlug.id`.
-- `FormSlug.formId` is the optional back-link used by public lookup.
-- Both foreign keys use `ON DELETE RESTRICT`. Deletion updates `FormSlug` first, then deletes the form.
-- `FormSlug.state` is `DEMO_RESERVED`, `ACTIVE`, or `RETIRED`.
-- Same-row deferred checks: `ACTIVE` requires `formId`; `RETIRED` requires `formId` null; `DEMO_RESERVED` may be linked or unlinked.
-- Create inserts `FormSlug`, inserts `Form` with `formSlugId`, then sets `FormSlug.formId`, in one transaction.
+- Use one `FormSlug` table. `FormSlug` has `id`, unique `slug`, and boolean `reserved`.
+- `Form` has no slug string column. `Form.formSlugId` is required and unique, and references `FormSlug.id`. That is the only relationship between the two tables.
+- `Form.formSlugId` uses `ON DELETE RESTRICT`. `FormSlug` rows are never deleted.
+- Public lookup joins `FormSlug.slug` to the `Form` that references it. No matching form returns `404`.
+- A `FormSlug` row that no form references is unlinked. For an ordinary slug, that means retired. Retirement needs no extra state column and no slug-table update on delete.
+- Ordinary create inserts a new `FormSlug`, then inserts `Form` with `formSlugId`, in one transaction.
+- Only seed may attach a form to an existing reserved `FormSlug` row.
 - Authenticated form list and detail responses return the slug from `FormSlug`.
 - If a requested slug is taken, reserved, or retired, assign a short random suffix and retry the whole transaction, with a bounded retry count.
-- Reserve `product-feedback-survey` and `beta-waitlist` as `DEMO_RESERVED`. Ordinary form creation cannot take those slugs.
-- Never retire the two demo reserved slugs. If a canonical demo form is deleted, reseed may recreate that same fixture on the same slug.
+- Reserve `product-feedback-survey` and `beta-waitlist` with `reserved = true`. Ordinary form creation cannot take those slugs.
+- Never delete or un-reserve the two demo reserved slugs. If a canonical demo form is deleted, reseed may recreate that same fixture on the same reserved row.
 - Fix a form slug at creation. Updates do not change it.
-- When an ordinary form is deleted, set its `FormSlug` row to `RETIRED`. An old public URL must not later open a different form.
-- Every form-deletion path, including a future user-delete cascade, must go through that same `FormSlug` update.
+- When an ordinary form is deleted, leave its `FormSlug` row in place. An old public URL must not later open a different form.
+- A future user-delete cascade may delete forms. It must not delete `FormSlug` rows.
 
 Living rules stay in [SPEC.md](../../SPEC.md).
 
@@ -54,17 +56,21 @@ Living rules stay in [SPEC.md](../../SPEC.md).
 | Unique `Form.slug` plus unique `RetiredFormSlug.slug` | Two table constraints do not create one namespace                                 |
 | Keep a copied slug string on `Form`                   | Two stored copies can drift                                                       |
 | Optional `FormSlug.formId` as the only link           | A form can exist with no slug row                                                 |
+| Bidirectional `Form.formSlugId` and `FormSlug.formId` | The two unique keys can disagree, and create needs a reverse update               |
+| Deferred `CHECK` constraints for slug state           | PostgreSQL `CHECK` constraints cannot be deferred                                 |
+| Deferred constraint triggers for slug lifecycle       | Unnecessary once retirement is an unlinked `FormSlug` row                         |
 | Put an owner handle in the public URL                 | `User` has no unique public handle; this would change the written public contract |
 | Public URL uses form `id`                             | Replaces the readable slug URLs already specified, including the demo seed URLs   |
 | Reuse a slug after delete                             | An old shared link could open someone else's form                                 |
-| Retire the two demo reserved slugs on delete          | Reseed could not restore the canonical demo URLs                                  |
+| Un-reserve the two demo slugs on delete               | Reseed could not restore the canonical demo URLs                                  |
 
 ## Consequences
 
 ### Positive
 
 - One public slug maps to at most one namespace row.
-- Every form has exactly one slug row.
+- Every form has exactly one slug row, through one foreign key.
+- Create and delete need no reverse pointer and no deferred constraint.
 - Demo fixture URLs stay stable across reseed.
 - Copied public links keep working after title edits.
 
@@ -72,15 +78,17 @@ Living rules stay in [SPEC.md](../../SPEC.md).
 
 - Two users cannot keep the same readable slug. The later form gets a suffix.
 - Deleted ordinary slugs stay unavailable.
-- Public lookup always joins `FormSlug`.
+- Public lookup always joins `FormSlug` to `Form`.
 
 ### Risks
 
 - Concurrent creates can race. Mitigation: unique `FormSlug.slug` plus whole-transaction retry with a new suffix.
-- A user could try to occupy a seed slug before the first seed. Mitigation: insert the two `DEMO_RESERVED` rows in Milestone 1, and enforce the reservation on the first create route in Milestone 2.
-- A cascade delete could skip retirement. Mitigation: `ON DELETE RESTRICT` plus a required `FormSlug` update before form delete.
+- A user could try to occupy a seed slug before the first seed. Mitigation: insert the two reserved rows in Milestone 1, and enforce the reservation on the first create route in Milestone 2.
+- Ordinary create could attach to an unlinked reserved or retired row. Mitigation: ordinary creates always insert a new `FormSlug`; only seed reattaches a reserved fixture.
+- A later delete path could remove a `FormSlug` row. Mitigation: `ON DELETE RESTRICT` and a never-delete rule for slug rows.
 
 ## References
 
 - [SPEC.md](../../SPEC.md) data model, public routes, and seed contract
 - [ADR-000_TEMPLATE.md](ADR-000_TEMPLATE.md)
+- [PostgreSQL 16 `SET CONSTRAINTS`](https://www.postgresql.org/docs/16/sql-set-constraints.html): only unique, primary key, foreign key, and exclusion constraints can be deferred
