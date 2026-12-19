@@ -4,7 +4,7 @@
 
 Build a working, client-ready MVP of **Formline**, a simplified, document-style SaaS form builder inspired by Tally ([tally.so](https://tally.so)).
 
-- **Audience / review bar:** Delivered as a live SaaS product. A reviewer can open the live URL, sign in, create and publish a form, fill it out as a respondent, inspect the responses, and read the GitHub repo plus AI session logs.
+- **Audience:** People who open the live URL, sign in, create and publish a form, fill it out as a respondent, and inspect the responses. The public GitHub repo and AI session logs are part of the delivery.
 - **Minimum required:** User login, form creation, and hosted live online.
 - **Explicitly out of scope:** Payments, subscriptions, pricing plans, billing, teams/orgs.
 - **Working model:** AI coding agents write the implementation under strict engineering rules. The human engineer sets tasks, reviews every diff, owns database migrations, and makes all git commits manually.
@@ -14,9 +14,9 @@ Owner-approved decisions in this file override the original brief where they dif
 ## 2. Locked tech stack and architecture
 
 - **Repo:** `https://github.com/Hamani-Aymen/formline` (public, MIT license).
-- **Backend (`/server`):** Node.js 26.15.1, TypeScript (`strict: true`, no `any`), Express 5.3.0, PostgreSQL 16, Prisma ORM 7.10.1, Zod for all request validation, Argon2id, server-side sessions in `httpOnly` cookies, `cookie-parser`, `helmet`, `cors`, `express-rate-limit`, Vitest + Supertest.
+- **Backend (`/server`):** Node.js 26.15.1, TypeScript (`strict: true`, `noUncheckedIndexedAccess: true`, no `any`), Express 5.3.0, PostgreSQL 16, Prisma ORM 7.10.1, Zod for all request validation, Argon2id, server-side sessions in `httpOnly` cookies, `cookie-parser`, `helmet`, `cors`, `express-rate-limit`, Vitest + Supertest.
 - **Frontend (`/client`):** Angular 22.3.4 standalone components and signals, TypeScript 6.0.3, Tailwind CSS. Built into static assets and served by Express in production so the entire app deploys as **one container**.
-- **Infra and deployment:** Multi-stage `Dockerfile` based on `node:26.15.1-bookworm-slim`, `docker-compose.yml` (local Postgres 16 + app), `.env.example`, `render.yaml` (Render Blueprint: Docker Web Service + Managed PostgreSQL), GitHub Actions CI (`.github/workflows/ci.yml`: typecheck, lint, build, API tests).
+- **Infra and deployment:** Multi-stage `Dockerfile` based on `node:26.15.1-bookworm-slim`, running as a non-root user, with a `HEALTHCHECK` against `GET /api/health`. `docker-compose.yml` (local Postgres 16 + app), `.env.example`, `render.yaml` (Render Blueprint: Docker Web Service + Managed PostgreSQL), GitHub Actions CI (`.github/workflows/ci.yml`: typecheck, lint, build, API tests, `npm audit`).
 
 Exact package pins, Prisma 7 setup, and security defaults are in [Locked decisions](#9-locked-decisions).
 
@@ -24,7 +24,7 @@ Exact package pins, Prisma 7 setup, and security defaults are in [Locked decisio
 
 See [AGENTS.md](AGENTS.md) and [PRINCIPLES.md](PRINCIPLES.md).
 
-- Strict TypeScript everywhere (`strict: true`, no `any`, no suppressed errors).
+- Strict TypeScript everywhere (`strict: true`, `noUncheckedIndexedAccess: true`, no `any`, no suppressed errors).
 - Never run `git commit`, `git push`, or production database migrations automatically. Present diffs for manual human review and commit.
 - Validate every API payload with Zod and enforce user ownership on every protected form/response route (`403`/`404` for non-owners).
 - Keep UI minimal, fast, and Tally-inspired: white canvas, crisp typography, generous whitespace, subtle borders, zero clutter.
@@ -37,17 +37,30 @@ IDs use Prisma `uuid(7)`.
 - `User`: `id`, `email` (unique, stored trimmed and lowercased), `name`, `passwordHash`, `createdAt`
 - `Session`: `id`, `userId` (FK → User, cascade), `tokenHash` (unique SHA-256 of the bearer token), `createdAt`, `lastSeenAt`, `expiresAt`
 - `Form`: `id`, `userId` (FK → User, cascade), `title`, `description?`, `slug`, `status` (`DRAFT` | `PUBLISHED`), `thankYouMessage`, `createdAt`, `updatedAt`
-  - Unique `(userId, slug)`
+  - `slug` is globally unique. See [ADR-001](docs/adr/ADR-001-public-form-slugs.md).
+  - Slugs are fixed at creation.
+  - Reserved slugs: `product-feedback-survey`, `beta-waitlist`.
+- `RetiredFormSlug`: `slug` (unique), `retiredAt`
 - `FormField`: `id`, `formId` (FK → Form, cascade), `type` (`SHORT_TEXT` | `LONG_TEXT` | `EMAIL` | `NUMBER` | `MULTIPLE_CHOICE` | `CHECKBOXES` | `DROPDOWN` | `RATING` | `HEADING`), `label`, `placeholder?`, `required` (boolean), `options` (Json?, `string[]` for choice/dropdown fields), `order` (Int)
 - `Submission`: `id`, `formId` (FK → Form, cascade), `answers` (Json, keyed by `fieldId`), `submittedAt`, `seedKey?` (unique per form when present)
 
-The full schema is created in Milestone 1 because the Milestone 1 seed creates users, sessions, forms, fields, and submissions.
+Public slug rules:
+
+- `/f/:slug` and `GET /api/public/forms/:slug` resolve by globally unique `slug`.
+- PostgreSQL enforces uniqueness on `Form.slug` and `RetiredFormSlug.slug`. Concurrent creates retry with a new suffix after a unique-constraint conflict.
+- If the requested slug is taken, reserved, or retired, append `-` plus 4 lowercase alphanumeric characters from a CSPRNG and retry until free.
+- Ordinary creates and duplicates cannot use a reserved demo slug.
+- `PUT /api/forms/:id` does not change `slug`.
+- `DELETE /api/forms/:id` inserts the slug into `RetiredFormSlug` in the same transaction, then deletes the form. Retired slugs are never reused.
+- Duplicate creates a new form with its own globally unique slug.
+
+The full schema is created in Milestone 1 because the Milestone 1 seed creates users, forms, fields, and submissions. Login creates sessions.
 
 ## 5. Feature requirements
 
 ### Milestone 1 — Foundation, auth, seed and CI
 
-- Scaffold `/server`, `/client`, `AGENTS.md`, `Dockerfile`, `docker-compose.yml`, `.env.example`, `render.yaml`, `.github/workflows/ci.yml`, `session-logs/.gitkeep`.
+- Scaffold `/server`, `/client`, `Dockerfile`, `docker-compose.yml`, `.env.example`, `render.yaml`, `.github/workflows/ci.yml`, `session-logs/.gitkeep`. `AGENTS.md` already exists.
 - Auth endpoints: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, plus `GET /api/health` (checks DB connectivity).
 - Idempotent seed (`server/prisma/seed.ts`): creates demo account `demo@formline.app` / `FormlineDemo2026!` with **2 realistic published forms**:
   1. _Product Feedback Survey_ (slug `product-feedback-survey`, 6 varied sample submissions)
@@ -60,11 +73,11 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
 
 - Forms CRUD API (all authenticated and owner-scoped):
   - `GET /api/forms` (list user's forms with response counts)
-  - `POST /api/forms` (create blank form with unique slug)
+  - `POST /api/forms` (create blank form with a globally unique slug)
   - `GET /api/forms/:id` (get form + ordered fields)
   - `PUT /api/forms/:id` (update title, description, thankYouMessage, status, and full ordered fields list atomically)
-  - `POST /api/forms/:id/duplicate` (clone form + fields as DRAFT)
-  - `DELETE /api/forms/:id` (delete form + cascade)
+  - `POST /api/forms/:id/duplicate` (clone form + fields as DRAFT with a new globally unique slug)
+  - `DELETE /api/forms/:id` (retire the slug, then delete the form and cascade)
 - Frontend Builder (`/forms/:id/edit`):
   - Minimal Notion/Tally document canvas: inline editable form title and description.
   - Add blocks via `+ Add block` button or `/` slash-command menu (all 9 field types).
@@ -106,10 +119,13 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
 - Seed runs in one transaction.
 - Natural keys:
   - Demo user: normalized email `demo@formline.app`
-  - Forms: `(userId, slug)` with slugs `product-feedback-survey` and `beta-waitlist`
+  - Forms: globally unique slugs `product-feedback-survey` and `beta-waitlist`
   - Submissions: `seedKey` unique per form
-- Reseed resets the demo password hash, restores the two canonical forms, and restores the 6 + 4 canonical submissions.
-- Reseed deletes extra demo-owned forms and submissions so the public demo stays canonical.
+- Reseed restores the demo account so the canonical password `FormlineDemo2026!` verifies. If the stored hash already verifies, leave the hash unchanged.
+- If reseed replaces the demo password hash, delete existing demo sessions.
+- Reseed restores the two canonical forms, including properties, fields, and publication status, and restores the 6 + 4 canonical submissions identified by `seedKey`.
+- Reseed does not delete extra demo-owned forms or extra submissions, including extra submissions on the two canonical forms.
+- There is no demo form-count cap and no expiry for visitor-created demo forms.
 - Seed may touch only demo-owned fixture data. Non-demo users and their records stay unchanged.
 - Milestone 4 may run this seed on deploy. It must remain demo-only.
 
@@ -118,7 +134,7 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
 The demo credentials are public sandbox credentials. See [SECURITY.md](SECURITY.md).
 
 - The demo user is a normal form owner, not an administrator.
-- Visitors share one demo account and the same demo data.
+- Visitors share one demo account and the same demo data. Demo-owned forms and submissions are visible to anyone using the public credentials. Do not enter confidential information.
 - The demo user can use the product within its own forms.
 - The demo user cannot change its email, change its password, or delete itself.
 - The demo user cannot read or modify another user's data.
@@ -147,6 +163,10 @@ Pin exact versions. Do not use ranges. Do not install Prisma 8 release candidate
 Record the image digest in Milestone 1 after the owner pulls the image. If Node 26 fails on Render with native addons or Prisma, stop and ask the owner before changing the runtime pin.
 
 Dependabot must ignore Prisma 8 major upgrades.
+
+TypeScript uses `strict: true` and `noUncheckedIndexedAccess: true`.
+
+CI runs typecheck, lint, build, API tests, and `npm audit` against a disposable PostgreSQL 16 database.
 
 ### Prisma 7
 
@@ -179,6 +199,8 @@ Dependabot must ignore Prisma 8 major upgrades.
 - Row id uses `uuid(7)` and is never the bearer token
 - Issue a new session token on login
 - Logout deletes that session and clears the cookie
+- Auth checks reject expired or idle sessions and delete those session rows when they are encountered
+- This MVP has no password-change or account-disable endpoint for ordinary users. If either endpoint is added later, it must revoke that user's sessions
 - Absolute lifetime: 7 days
 - Idle timeout: 24 hours, never beyond the absolute lifetime
 - Update `lastSeenAt` only when the stored value is older than 5 minutes
@@ -194,10 +216,13 @@ Dependabot must ignore Prisma 8 major upgrades.
 - Local Angular dev origin is allowlisted with credentials
 - State-changing requests require a matching `Origin`. Missing or `null` `Origin` is rejected
 - Angular sends `X-Formline-Request: 1` on mutating API calls
+- Express rejects state-changing API requests that lack `X-Formline-Request: 1`
 - No state change on GET
 - Login rate limit: 10 failed attempts per 15 minutes per IP. Successful logins do not count
 - Account-level login throttle: 10 failed attempts per 15 minutes per `(IP, normalized email)`. This prevents one client from locking `demo@formline.app` for every other visitor
+- Known limitation: the `(IP, normalized email)` throttle does not cap guessing spread across many IPs. This MVP accepts that given 15+ character passwords and Argon2id. There is no global account lockout, because that would let anyone lock the shared demo account
 - Register rate limit: 5 attempts per hour per IP
+- Register may disclose that an email is already taken. Login unknown-email responses stay generic
 - Rate-limit counters live in process memory. This matches one container. A restart clears counters
 - Express `trust proxy` is configured from `TRUST_PROXY_HOPS`. Production default: `1`. Local default: `false`. Verify live `X-Forwarded-For` behavior during the Milestone 4 Render deploy
 - JSON body limit: 100kb on auth routes
