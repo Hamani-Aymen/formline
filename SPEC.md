@@ -133,7 +133,7 @@ Public form filling is out of scope for Milestone 1. The finished Milestone 1 ap
 - Password validation, blocklist, server-side PostgreSQL sessions, cookie security, Origin validation, `X-Formline-Request`, and rate limiting.
 - Register, login, and dummy unknown-email verification import the module 2 password helper. Module 3 must not copy NFC, Argon2id hashing, or verification.
 - Protected routes return `401` when the session is missing, invalid, expired, or idle.
-- Frontend: Clean Login and Register pages. Register shows **At least 15 characters**. Login has a 1-click **"Use Demo Account"** button that prefills the demo credentials and does not auto-login. Protected `/dashboard` shell with Logout. A `401` from a failed login stays on `/login` and does not redirect to `/login`.
+- Frontend: Clean Login and Register pages. Register shows **At least 15 characters**. Login has a 1-click **"Use Demo Account"** button that prefills the demo credentials and does not auto-login. Protected `/dashboard` shell with Logout. A `401` from `POST /api/auth/login` shows the generic login error and leaves the client on `/login`. It does not use the signed-out redirect that sends other routes to `/login`.
 - Add the Angular production build to the Docker image and enable the production CSP that works with that built app.
 - API tests for health, register/login/me/logout, and the Milestone 1 security checks in [docs/ai/M1-verification.md](docs/ai/M1-verification.md).
 - Review: authentication security, session lifecycle, UI behavior, route protection, Docker client build, CSP, and logout.
