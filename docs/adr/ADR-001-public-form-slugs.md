@@ -33,7 +33,7 @@ The demo seed uses the readable slugs `product-feedback-survey` and `beta-waitli
 - Keep `/f/:slug` and the slug-only public API.
 - Use one `FormSlug` table. `FormSlug` has `id`, unique `slug`, and boolean `reserved`.
 - `Form` has no slug string column. `Form.formSlugId` is required and unique, and references `FormSlug.id`. That is the only relationship between the two tables.
-- `Form.formSlugId` uses `ON DELETE RESTRICT`. `FormSlug` rows are never deleted.
+- `Form.formSlugId` uses `ON DELETE RESTRICT`. That blocks deleting a referenced slug row. Unlinked slug rows stay protected by database triggers that reject `DELETE` and `TRUNCATE` on `FormSlug`.
 - Public lookup joins `FormSlug.slug` to the `Form` that references it. No matching form returns `404`.
 - A `FormSlug` row that no form references is unlinked. For an ordinary slug, that means retired. Retirement needs no extra state column and no slug-table update on delete.
 - Ordinary create inserts a new `FormSlug`, then inserts `Form` with `formSlugId`, in one transaction.
@@ -85,10 +85,11 @@ Living rules stay in [SPEC.md](../../SPEC.md).
 - Concurrent creates can race. Mitigation: unique `FormSlug.slug` plus whole-transaction retry with a new suffix.
 - A user could try to occupy a seed slug before the first seed. Mitigation: insert the two reserved rows in Milestone 1, and enforce the reservation on the first create route in Milestone 2.
 - Ordinary create could attach to an unlinked reserved or retired row. Mitigation: ordinary creates always insert a new `FormSlug`; only seed reattaches a reserved fixture.
-- A later delete path could remove a `FormSlug` row. Mitigation: `ON DELETE RESTRICT` and a never-delete rule for slug rows.
+- A later delete path could remove an unlinked `FormSlug` row. `ON DELETE RESTRICT` does not block that. Mitigation: migration triggers reject `DELETE` and `TRUNCATE` on `FormSlug`.
 
 ## References
 
 - [SPEC.md](../../SPEC.md) data model, public routes, and seed contract
 - [ADR-000_TEMPLATE.md](ADR-000_TEMPLATE.md)
 - [PostgreSQL 16 `SET CONSTRAINTS`](https://www.postgresql.org/docs/16/sql-set-constraints.html): only unique, primary key, foreign key, and exclusion constraints can be deferred
+- [PostgreSQL 16 `TRUNCATE`](https://www.postgresql.org/docs/16/sql-truncate.html): `TRUNCATE` does not fire `ON DELETE` triggers; it does fire `ON TRUNCATE` triggers
