@@ -40,7 +40,7 @@ The demo seed uses the readable slugs `product-feedback-survey` and `beta-waitli
 - Only seed may attach a form to an existing reserved `FormSlug` row.
 - Authenticated form list and detail responses return the slug from `FormSlug`.
 - If a requested slug is taken, reserved, or retired, assign a short random suffix and retry the whole transaction, with a bounded retry count.
-- Reserve `product-feedback-survey` and `beta-waitlist` with `reserved = true`. Ordinary form creation cannot take those slugs.
+- Reserve `product-feedback-survey` and `beta-waitlist` with `reserved = true`. Every other slug has `reserved = false`. Ordinary form creation cannot take those slugs.
 - Never delete or un-reserve the two demo reserved slugs. If a canonical demo form is deleted, reseed may recreate that same fixture on the same reserved row.
 - Fix a form slug at creation. Updates do not change it.
 - When an ordinary form is deleted, leave its `FormSlug` row in place. An old public URL must not later open a different form.
