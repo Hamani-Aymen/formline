@@ -43,8 +43,8 @@ IDs use Prisma `uuid(7)`.
   - This table is the only slug identity and uniqueness namespace.
   - `FormSlug` has no `formId` back-reference and no `ACTIVE` / `RETIRED` state.
   - Demo reserved slugs: `product-feedback-survey`, `beta-waitlist`, with `reserved = true`.
-  - Migration SQL `CHECK`: `reserved = true` only when `slug` is `product-feedback-survey` or `beta-waitlist`.
-  - `slug` and `reserved` are immutable after insert. Migration SQL rejects updates to those columns.
+  - Migration SQL `CHECK`: `reserved = (slug IN ('product-feedback-survey', 'beta-waitlist'))`. The two canonical slugs are always reserved, and every other slug is unreserved.
+  - `slug` and `reserved` are immutable after insert. The update trigger rejects a change only when `slug` or `reserved` is distinct from the stored value (`IS DISTINCT FROM`). An upsert that writes the same `slug` and `reserved` succeeds.
   - A `FormSlug` row that no `Form` references is unlinked. For an ordinary slug, unlinked means retired.
   - `Form.formSlugId` `ON DELETE RESTRICT` blocks deleting a referenced slug row. It does not block deleting an unlinked slug row.
   - Migration SQL rejects `DELETE` and `TRUNCATE` on `FormSlug`, including unlinked rows. `TRUNCATE` does not fire `ON DELETE` triggers, so the table also has a `BEFORE TRUNCATE` reject trigger. Slug rows stay occupied, so a slug cannot be reused.
@@ -157,6 +157,8 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
 ## 7. Seed contract
 
 - Seed runs in one transaction.
+- Before updating canonical forms, fields, or the ten canonical sample submissions, seed locks the existing canonical `Form` rows with `SELECT … FOR UPDATE`, in slug order `beta-waitlist` then `product-feedback-survey`. A missing canonical form has no row to lock; seed recreates it on the reserved `FormSlug`.
+- Those `FOR UPDATE` locks serialize seed against public submissions that hold `FOR SHARE` on the same form rows.
 - Natural keys:
   - Demo user: normalized email `demo@formline.app`
   - Form slugs: `FormSlug` rows `product-feedback-survey` and `beta-waitlist` with `reserved = true`
@@ -215,6 +217,8 @@ TypeScript uses `strict: true` and `noUncheckedIndexedAccess: true`. ESLint trea
 
 CI runs typecheck, lint, build, API tests, `npm audit`, and gitleaks against a disposable PostgreSQL 16 database. Milestone 1 adds `.github/pull_request_template.md`.
 
+API tests start from a freshly created disposable database, or roll back one transaction per test. They never `TRUNCATE`. `TRUNCATE User CASCADE` or `TRUNCATE Form CASCADE` does not remove `FormSlug` rows, because `Form` references `FormSlug` and `FormSlug` does not reference `Form`. Leftover slug rows then collide with later tests. A cleanup that includes `FormSlug` fails on the reject trigger. Clearing a local development database uses `prisma migrate reset`, which drops and recreates the schema.
+
 The Docker build runs `prisma generate` inside the image.
 
 ### Prisma 7
@@ -226,6 +230,8 @@ The Docker build runs `prisma generate` inside the image.
 - Milestone 1 must confirm `npx prisma generate` loads `prisma7.config.ts`. If it does not, stop and ask
 - `Form.formSlugId` is required, unique, and references `FormSlug.id`. `FormSlug` has no reverse `formId`. PostgreSQL `CHECK` constraints cannot be deferred, so this schema does not rely on deferred checks.
 - `FormSlug` delete, truncate, slug mutation, reserved mutation, and reserved-slug membership are enforced in migration SQL. Prisma schema alone does not express those triggers.
+- Those triggers and the reserved-slug `CHECK` live in a hand-written Prisma migration. Prisma does not generate trigger SQL. Milestone 1 creates that migration with `--create-only`, then edits the SQL before applying it.
+- Milestone 1 must apply migrations to an empty PostgreSQL 16 database and confirm the `FormSlug` triggers and reserved-slug `CHECK` exist afterwards.
 - Generated client output: `server/generated/prisma`
 - `server/generated/` stays out of git and out of the Docker build context. The image build generates the client.
 - Construct `PrismaClient` with `PrismaPg`. Bare `new PrismaClient()` is invalid
