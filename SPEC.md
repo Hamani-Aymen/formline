@@ -16,7 +16,7 @@ Owner-approved decisions in this file override the original brief where they dif
 - **Repo:** `https://github.com/Hamani-Aymen/formline` (public, MIT license).
 - **Backend (`/server`):** Node.js 26.15.1, TypeScript (`strict: true`, `noUncheckedIndexedAccess: true`, no `any`), Express 5.3.0, PostgreSQL 16, Prisma ORM 7.10.1, Zod for all request validation, Argon2id, server-side sessions in `httpOnly` cookies, `cookie-parser`, `helmet`, `cors`, `express-rate-limit`, Vitest + Supertest.
 - **Frontend (`/client`):** Angular 22.3.4 standalone components and signals, TypeScript 6.0.3, Tailwind CSS. Built into static assets and served by Express in production so the entire app deploys as **one container**.
-- **Infra and deployment:** Multi-stage `Dockerfile` based on `node:26.15.1-bookworm-slim`, running as a non-root user, with a `HEALTHCHECK` against `GET /api/health`. `docker-compose.yml` (local Postgres 16 + app), `.env.example`, `render.yaml` (Render Blueprint: Docker Web Service + Managed PostgreSQL), GitHub Actions CI (`.github/workflows/ci.yml`: typecheck, lint, build, API tests, `npm audit`).
+- **Infra and deployment:** Multi-stage `Dockerfile` based on `node:26.15.1-bookworm-slim`, running as a non-root user, with a `HEALTHCHECK` against `GET /api/health`. The image build runs `prisma generate` because `server/generated/` is excluded from the Docker context. `docker-compose.yml` (local Postgres 16 + app), `.env.example`, `render.yaml` (Render Blueprint: Docker Web Service + Managed PostgreSQL), GitHub Actions CI (`.github/workflows/ci.yml`: typecheck, lint, build, API tests, `npm audit`, gitleaks), `.github/dependabot.yml`, and `.github/pull_request_template.md`.
 
 Exact package pins, Prisma 7 setup, and security defaults are in [Locked decisions](#9-locked-decisions).
 
@@ -37,22 +37,34 @@ IDs use Prisma `uuid(7)`.
 - `User`: `id`, `email` (unique, stored trimmed and lowercased), `name`, `passwordHash`, `createdAt`
 - `Session`: `id`, `userId` (FK → User, cascade), `tokenHash` (unique SHA-256 of the bearer token), `createdAt`, `lastSeenAt`, `expiresAt`
 - `Form`: `id`, `userId` (FK → User, cascade), `title`, `description?`, `slug`, `status` (`DRAFT` | `PUBLISHED`), `thankYouMessage`, `createdAt`, `updatedAt`
-  - `slug` is globally unique. See [ADR-001](docs/adr/ADR-001-public-form-slugs.md).
+  - `slug` copies the assigned public slug. See [ADR-001](docs/adr/ADR-001-public-form-slugs.md).
   - Slugs are fixed at creation.
-  - Reserved slugs: `product-feedback-survey`, `beta-waitlist`.
-- `RetiredFormSlug`: `slug` (unique), `retiredAt`
-- `FormField`: `id`, `formId` (FK → Form, cascade), `type` (`SHORT_TEXT` | `LONG_TEXT` | `EMAIL` | `NUMBER` | `MULTIPLE_CHOICE` | `CHECKBOXES` | `DROPDOWN` | `RATING` | `HEADING`), `label`, `placeholder?`, `required` (boolean), `options` (Json?, `string[]` for choice/dropdown fields), `order` (Int)
-- `Submission`: `id`, `formId` (FK → Form, cascade), `answers` (Json, keyed by `fieldId`), `submittedAt`, `seedKey?` (unique per form when present)
+- `FormSlug`: `slug` (primary key), `state` (`DEMO_RESERVED` | `ACTIVE` | `RETIRED`), `formId?` (unique when present)
+  - This table is the only slug uniqueness namespace.
+  - Demo reserved slugs: `product-feedback-survey`, `beta-waitlist`.
+- `FormField`: `id`, `formId` (FK → Form, cascade), `type` (`SHORT_TEXT` | `LONG_TEXT` | `EMAIL` | `NUMBER` | `MULTIPLE_CHOICE` | `CHECKBOXES` | `DROPDOWN` | `RATING` | `HEADING`), `label`, `placeholder?`, `required` (boolean), `options` (Json?, `string[]` for choice/dropdown fields), `order` (Int), `seedKey?` (unique per form when present)
+- `Submission`: `id`, `formId` (FK → Form, cascade), `answers` (Json, keyed by `fieldId`), `fieldsSnapshot` (Json, immutable copy of the fields at submit time), `submittedAt`, `seedKey?` (unique per form when present)
 
 Public slug rules:
 
-- `/f/:slug` and `GET /api/public/forms/:slug` resolve by globally unique `slug`.
-- PostgreSQL enforces uniqueness on `Form.slug` and `RetiredFormSlug.slug`. Concurrent creates retry with a new suffix after a unique-constraint conflict.
-- If the requested slug is taken, reserved, or retired, append `-` plus 4 lowercase alphanumeric characters from a CSPRNG and retry until free.
-- Ordinary creates and duplicates cannot use a reserved demo slug.
+- `/f/:slug` and `GET /api/public/forms/:slug` resolve through `FormSlug.slug`.
+- PostgreSQL primary key `FormSlug.slug` is the only uniqueness constraint for reserved, active, and retired slugs.
+- Requested slug derivation: NFC, trim, lowercase, replace each run of characters outside `[a-z0-9]` with `-`, collapse repeated hyphens, trim hyphens, then cut to 60 characters. An empty result becomes `form`.
+- If the requested slug is taken, reserved, or retired, append `-` plus 4 lowercase alphanumeric characters from a CSPRNG. Retry at most 8 times, then reject the create.
+- Concurrent creates retry after a `FormSlug` primary-key conflict, within the same retry bound.
+- Ordinary creates and duplicates cannot use a `DEMO_RESERVED` slug.
 - `PUT /api/forms/:id` does not change `slug`.
-- `DELETE /api/forms/:id` inserts the slug into `RetiredFormSlug` in the same transaction, then deletes the form. Retired slugs are never reused.
+- Deleting an ordinary form sets its `FormSlug.state` to `RETIRED` and clears `formId` in the same transaction, then deletes the form. Retired slugs are never reused.
+- Deleting a canonical demo form leaves its slug `DEMO_RESERVED`. Reseed may recreate that fixture on the same slug.
+- Every form-deletion path, including a future user-delete cascade, must apply the same `FormSlug` update.
 - Duplicate creates a new form with its own globally unique slug.
+- Milestone 1 inserts the two `DEMO_RESERVED` rows and the seed forms. Reserved-slug rejection on create is enforced when the first create route lands in Milestone 2.
+
+Submission integrity:
+
+- Each submission stores `fieldsSnapshot` with field `id`, `type`, `label`, `placeholder`, `required`, `options`, and `order` as they existed at submit time.
+- Responses and CSV export read `fieldsSnapshot`, so later field edits, deletes, or reorders do not rewrite historical answers.
+- Canonical seed fields keep stable `seedKey` values. Reseed updates those field rows in place and does not recreate them with new ids.
 
 The full schema is created in Milestone 1 because the Milestone 1 seed creates users, forms, fields, and submissions. Login creates sessions.
 
@@ -60,8 +72,9 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
 
 ### Milestone 1 — Foundation, auth, seed and CI
 
-- Scaffold `/server`, `/client`, `Dockerfile`, `docker-compose.yml`, `.env.example`, `render.yaml`, `.github/workflows/ci.yml`, `session-logs/.gitkeep`. `AGENTS.md` already exists.
-- Auth endpoints: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, plus `GET /api/health` (checks DB connectivity).
+- Scaffold `/server`, `/client`, `Dockerfile`, `docker-compose.yml`, `.env.example`, `render.yaml`, `.github/workflows/ci.yml`, `.github/dependabot.yml`, `.github/pull_request_template.md`, `session-logs/.gitkeep`. `AGENTS.md` already exists.
+- Auth endpoints: `POST /api/auth/register`, `POST /api/auth/login`, `POST /api/auth/logout`, `GET /api/auth/me`, plus `GET /api/health`.
+- `GET /api/health` is readiness: the process is up and the database responds. Docker `HEALTHCHECK` uses this endpoint.
 - Idempotent seed (`server/prisma/seed.ts`): creates demo account `demo@formline.app` / `FormlineDemo2026!` with **2 realistic published forms**:
   1. _Product Feedback Survey_ (slug `product-feedback-survey`, 6 varied sample submissions)
   2. _Beta Waitlist_ (slug `beta-waitlist`, 4 sample submissions)
@@ -77,7 +90,7 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
   - `GET /api/forms/:id` (get form + ordered fields)
   - `PUT /api/forms/:id` (update title, description, thankYouMessage, status, and full ordered fields list atomically)
   - `POST /api/forms/:id/duplicate` (clone form + fields as DRAFT with a new globally unique slug)
-  - `DELETE /api/forms/:id` (retire the slug, then delete the form and cascade)
+  - `DELETE /api/forms/:id` (retire an ordinary slug, or leave a demo reserved slug reserved, then delete the form and cascade)
 - Frontend Builder (`/forms/:id/edit`):
   - Minimal Notion/Tally document canvas: inline editable form title and description.
   - Add blocks via `+ Add block` button or `/` slash-command menu (all 9 field types).
@@ -90,15 +103,15 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
 
 - Public API (no auth required, rate-limited):
   - `GET /api/public/forms/:slug` (returns published form + ordered fields; `404` if draft or missing)
-  - `POST /api/public/forms/:slug/submissions` (validates required fields, email/number/option types against the form's schema on the server, stores submission)
+  - `POST /api/public/forms/:slug/submissions` (validates required fields, email/number/option types against the form's schema on the server, stores answers and `fieldsSnapshot`)
 - Responses API (authenticated and owner-scoped):
   - `GET /api/forms/:id/submissions` (paginated/ordered list)
-  - `GET /api/forms/:id/submissions/export.csv` (RFC-4180 CSV download with field labels as headers)
+  - `GET /api/forms/:id/submissions/export.csv` (RFC-4180 CSV download with snapshot field labels as headers)
 - Frontend:
   - **Public Form Page (`/f/:slug`):** Clean, centered, mobile-responsive form with inline validation errors, loading state on submit, custom Thank You screen, and subtle "Built with Formline" footer.
   - **Dashboard (`/dashboard`):** Form cards/list showing title, Draft/Published badge, response count, last updated, "+ New Form" button, quick Edit / Responses / Copy Link / Duplicate / Delete actions.
   - **Responses Page (`/forms/:id/responses`):** Summary stats (total responses, last submitted), clean responses table, empty state with Copy Link CTA, and **Export CSV** button.
-- API tests for public submission validation (missing required, invalid email, draft rejection), CSV export, and ownership checks.
+- API tests for public submission validation (missing required, invalid email, draft rejection), CSV export, ownership checks, and historical submissions remaining readable from `fieldsSnapshot` after field edits or deletes.
 
 ### Milestone 4 — Polish, docs and production deploy
 
@@ -119,12 +132,16 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
 - Seed runs in one transaction.
 - Natural keys:
   - Demo user: normalized email `demo@formline.app`
-  - Forms: globally unique slugs `product-feedback-survey` and `beta-waitlist`
+  - Form slugs: `FormSlug` rows `product-feedback-survey` and `beta-waitlist` in state `DEMO_RESERVED`
+  - Forms: those same reserved slugs
+  - Fields: `seedKey` unique per form
   - Submissions: `seedKey` unique per form
+- Canonical field `seedKey` values stay stable across reseeds.
 - Reseed restores the demo account so the canonical password `FormlineDemo2026!` verifies. If the stored hash already verifies, leave the hash unchanged.
 - If reseed replaces the demo password hash, delete existing demo sessions.
-- Reseed restores the two canonical forms, including properties, fields, and publication status, and restores the 6 + 4 canonical submissions identified by `seedKey`.
-- Reseed does not delete extra demo-owned forms or extra submissions, including extra submissions on the two canonical forms.
+- Reseed restores the two canonical forms, including properties, publication status, and canonical fields updated in place by `seedKey`. It restores the 6 + 4 canonical submissions identified by `seedKey`, including their `fieldsSnapshot`.
+- If a canonical demo form is missing, reseed recreates it on the same `DEMO_RESERVED` slug.
+- Reseed does not delete extra demo-owned forms, extra fields on the canonical forms, or extra submissions, including extra submissions on the two canonical forms.
 - There is no demo form-count cap and no expiry for visitor-created demo forms.
 - Seed may touch only demo-owned fixture data. Non-demo users and their records stay unchanged.
 - Milestone 4 may run this seed on deploy. It must remain demo-only.
@@ -162,11 +179,13 @@ Pin exact versions. Do not use ranges. Do not install Prisma 8 release candidate
 
 Record the image digest in Milestone 1 after the owner pulls the image. If Node 26 fails on Render with native addons or Prisma, stop and ask the owner before changing the runtime pin.
 
-Dependabot must ignore Prisma 8 major upgrades.
+Dependabot must ignore Prisma 8 major upgrades. Milestone 1 adds `.github/dependabot.yml`.
 
-TypeScript uses `strict: true` and `noUncheckedIndexedAccess: true`.
+TypeScript uses `strict: true` and `noUncheckedIndexedAccess: true`. ESLint treats `@typescript-eslint/no-explicit-any` as an error.
 
-CI runs typecheck, lint, build, API tests, and `npm audit` against a disposable PostgreSQL 16 database.
+CI runs typecheck, lint, build, API tests, `npm audit`, and gitleaks against a disposable PostgreSQL 16 database. Milestone 1 adds `.github/pull_request_template.md`.
+
+The Docker build runs `prisma generate` inside the image.
 
 ### Prisma 7
 
@@ -176,6 +195,7 @@ CI runs typecheck, lint, build, API tests, and `npm audit` against a disposable 
 - Config import for this Prisma 7-only repo: `prisma/config`
 - Milestone 1 must confirm `npx prisma generate` loads `prisma7.config.ts`. If it does not, stop and ask
 - Generated client output: `server/generated/prisma`
+- `server/generated/` stays out of git and out of the Docker build context. The image build generates the client.
 - Construct `PrismaClient` with `PrismaPg`. Bare `new PrismaClient()` is invalid
 
 ### Passwords
@@ -219,10 +239,11 @@ CI runs typecheck, lint, build, API tests, and `npm audit` against a disposable 
 - Express rejects state-changing API requests that lack `X-Formline-Request: 1`
 - No state change on GET
 - Login rate limit: 10 failed attempts per 15 minutes per IP. Successful logins do not count
-- Account-level login throttle: 10 failed attempts per 15 minutes per `(IP, normalized email)`. This prevents one client from locking `demo@formline.app` for every other visitor
-- Known limitation: the `(IP, normalized email)` throttle does not cap guessing spread across many IPs. This MVP accepts that given 15+ character passwords and Argon2id. There is no global account lockout, because that would let anyone lock the shared demo account
+- Account-level login throttle: 10 failed attempts per 15 minutes per `(IP, normalized email)`. This records the owner rule that one client must not lock `demo@formline.app` for every other visitor
+- Known limitation: with the same 10 failures / 15 minutes thresholds, one IP attacking one email reaches the IP limit at the same time as the pair limit. The pair throttle therefore does not add a separate blocking threshold under those equal numbers. Guessing spread across many IPs is also not capped. There is no global account lockout, because that would let anyone lock the shared demo account
+- Argon2id protects stored password hashes against offline cracking. Online guessing is limited by password length and the login throttles
 - Register rate limit: 5 attempts per hour per IP
-- Register may disclose that an email is already taken. Login unknown-email responses stay generic
+- Register returns `409` when the normalized email is already taken. Login unknown-email responses stay generic
 - Rate-limit counters live in process memory. This matches one container. A restart clears counters
 - Express `trust proxy` is configured from `TRUST_PROXY_HOPS`. Production default: `1`. Local default: `false`. Verify live `X-Forwarded-For` behavior during the Milestone 4 Render deploy
 - JSON body limit: 100kb on auth routes
@@ -236,6 +257,7 @@ CI runs typecheck, lint, build, API tests, and `npm audit` against a disposable 
 - Account-level login throttling: 10 failed attempts per 15 minutes per `(IP, normalized email)`, stored in process memory
 - Security contact: GitHub Private Vulnerability Reporting only. No email address in [SECURITY.md](SECURITY.md)
 - GitHub Private Vulnerability Reporting and ruleset protection for `main` and `develop` are owner settings. They do not block Milestone 1
+- After Milestone 1 CI exists and is stable, requiring those CI checks on `main` and `develop` is an owner GitHub setting
 
 ## 11. Milestone 1 verification
 

@@ -77,4 +77,4 @@ This repository is public.
 
 ## Current authorization
 
-Branch workflow rules are being written on a feature branch. Milestone 1 implementation stays blocked until the owner separately approves it.
+Work lands through feature branches and pull requests into `develop`, then `main`. Milestone 1 implementation stays blocked until the owner separately approves it.
