@@ -36,6 +36,9 @@ Milestone 1 scope: foundation, auth, seed, CI, login/register, demo credential p
 | Log redaction                | Logs do not contain passwords, cookies, session tokens, or raw session ids                                                                                   |               |          |           |
 | Seed                         | After extra demo forms, extra submissions, and a non-demo user exist, reseed restores canonical fixtures, preserves extras, and leaves other users unchanged |               |          |           |
 | Seed field keys              | Reseed keeps canonical `FormField.seedKey` values and field ids; restored submissions still match those field ids                                            |               |          |           |
+| Seed slug lock               | Seed locks the two reserved `FormSlug` rows `FOR UPDATE` in slug order before restoring fixtures                                                             |               |          |           |
+| Seed form row lock           | When a canonical form exists, seed locks that `Form` row `FOR UPDATE` before restoring its fields or sample submissions                                      |               |          |           |
+| Concurrent seed recreate     | After a canonical form is deleted, two concurrent seed runs finish with exactly one form attached to that reserved slug                                      |               |          |           |
 | Demo reserved slugs          | Seed creates reserved `FormSlug` rows for `product-feedback-survey` and `beta-waitlist`                                                                      |               |          |           |
 | Slug namespace               | Inserting a duplicate `FormSlug.slug` fails at the database                                                                                                  |               |          |           |
 | Form slug link               | Inserting a `Form` without `formSlugId` fails; each form points at exactly one `FormSlug`; `FormSlug` has no `formId`                                        |               |          |           |
@@ -51,7 +54,7 @@ Milestone 1 scope: foundation, auth, seed, CI, login/register, demo credential p
 | Docker runtime               | Image runs as non-root, generates the Prisma client during build, and `HEALTHCHECK` hits `GET /api/health`                                                   |               |          |           |
 | Generated client ignore      | `server/generated/` is ignored by git                                                                                                                        |               |          |           |
 | CSP                          | Built Angular app loads with the production CSP                                                                                                              |               |          |           |
-| CI database                  | API tests use disposable PostgreSQL 16, not production; tests never `TRUNCATE`                                                                               |               |          |           |
+| CI database                  | API tests use one disposable PostgreSQL 16 database per CI run, unique test data, and never `TRUNCATE`                                                       |               |          |           |
 | CI extras                    | CI runs `npm audit` and gitleaks; Dependabot config and PR template exist                                                                                    |               |          |           |
 | Typecheck, lint, test, build | All four commands succeed                                                                                                                                    |               |          |           |
 
@@ -105,9 +108,11 @@ Milestone 1 has auth routes only. These checks wait until the matching endpoints
 | Public slug              | 3         | `/f/:slug` and `GET /api/public/forms/:slug` resolve one published form; retired and unlinked reserved slugs return `404`                                                                       |
 | Submission snapshot      | 3         | After a field is edited or deleted, the original submission still renders from `fieldsSnapshot`                                                                                                 |
 | Submission definition    | 3         | Submission validation and `fieldsSnapshot` use one locked published field definition                                                                                                            |
-| Seed form lock           | 3+        | Reseed locks existing canonical `Form` rows `FOR UPDATE` in slug order before restoring canonical fields or sample submissions                                                                  |
+| Seed form lock           | 3+        | Reseed `FOR UPDATE` locks on canonical `Form` rows serialize against public submissions that hold `FOR SHARE`                                                                                   |
 | CSV mixed snapshots      | 3         | CSV columns are keyed by `(fieldId, snapshot label)`; historical columns follow earliest `submittedAt`, then submission `id`, then snapshot `order`; duplicate display labels are disambiguated |
 
 ## What these checks cannot see
 
 API tests do not prove live Render `X-Forwarded-For` behavior, GitHub branch protection, or Private Vulnerability Reporting. Those remain owner checks. Confirm `TRUST_PROXY_HOPS` on the live deploy in Milestone 4.
+
+The `FormSlug` triggers stop ordinary application deletes and truncates. A table owner or superuser can still disable or drop them. They are a tripwire, not proof.
