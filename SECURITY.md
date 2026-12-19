@@ -19,6 +19,8 @@ The live demo uses deliberately public sandbox credentials:
 
 These credentials are not confidential production secrets. The demo user is a normal form owner. It cannot access other users’ data, change its email or password, or delete itself.
 
+Anyone with the public demo credentials can read and change demo-owned forms and submissions. Do not enter confidential or personal information into the demo account.
+
 ## Secrets
 
 Never commit `.env` files, session tokens, database URLs with real passwords, or signing secrets. Use `.env.example` placeholders only.
