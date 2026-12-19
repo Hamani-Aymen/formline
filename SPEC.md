@@ -61,14 +61,18 @@ Public slug rules:
 - Ordinary create order in one transaction: insert a new `FormSlug` with `reserved = false`, then insert `Form` with `formSlugId`. There is no reverse update.
 - Only seed may attach a form to an existing reserved `FormSlug` row. Ordinary creates and duplicates always insert a new `FormSlug` row.
 - On a `FormSlug.slug` unique conflict, roll back and retry the whole transaction with a new suffix. Do not continue inside an aborted transaction. Retry at most 8 times. Do not retry unrelated database errors.
-- Requested slug derivation: NFD, remove combining marks, trim, lowercase, replace each run of characters outside `[a-z0-9]` with `-`, collapse repeated hyphens, trim hyphens. An empty result becomes `form`. `café` becomes `cafe`. Titles with no ASCII letters or digits after that, including non-Latin titles, become `form`. Password hashing still uses NFC and is a separate rule.
+- Requested slug derivation: NFD, remove combining marks matching `\p{M}`, trim, lowercase, replace each run of characters outside `[a-z0-9]` with `-`, collapse repeated hyphens, trim hyphens. An empty result becomes `form`. `café` becomes `cafe`. Titles with no ASCII letters or digits after that, including non-Latin titles, become `form`. Password hashing still uses NFC and is a separate rule.
+- NFD does not decompose letters such as `ł`, `ø`, `ß`, `æ`, or `đ`. Those characters are then replaced like any other non-`[a-z0-9]` character. `Łódź` becomes `odz`. `Straße` becomes `stra-e`. This MVP does not add a transliteration map.
 - The final slug, including any suffix, is at most 64 characters. If a suffix is needed, shorten the base so `base-suffix` fits, then trim a trailing hyphen on the base.
 - If the requested slug is taken, reserved, or retired, append `-` plus 4 lowercase alphanumeric characters from a CSPRNG. Retry at most 8 times, then reject the create.
 - Concurrent creates use the same whole-transaction retry bound after a `FormSlug.slug` unique conflict.
 - Ordinary creates and duplicates cannot use a reserved slug.
 - A form slug is fixed at creation. `PUT /api/forms/:id` does not change it.
 - Deleting an ordinary form deletes the form. The `FormSlug` row stays, unlinked, and that slug is never reused. An old public URL must not later open a different form.
-- The two canonical demo forms, `product-feedback-survey` and `beta-waitlist`, stay published and cannot be deleted or unpublished. They remain editable. Other demo-owned forms can still be unpublished or deleted. If a canonical form is missing from the database, reseed recreates it on the reserved `FormSlug` row.
+- A form is canonical when its linked `FormSlug.reserved` is `true`. Application code identifies canonical forms that way. It does not match by title or slug string.
+- Canonical forms stay published and cannot be deleted or unpublished. They remain editable. Other demo-owned forms can still be unpublished or deleted. If a canonical form is missing from the database, reseed recreates it on the reserved `FormSlug` row.
+- `DELETE /api/forms/:id` and any `PUT /api/forms/:id` that sets `status` away from `PUBLISHED` reject a canonical form with HTTP `403` and error code `CANONICAL_FORM_PROTECTED`. The check runs after the form `FOR UPDATE` lock, in the same transaction.
+- This protection is application-level. The database does not enforce it.
 - Deleting a form cascades to its fields and submissions, including extra visitor submissions on that form. Reseed does not delete submissions.
 - A future user-delete cascade may delete forms. Database triggers reject `DELETE` and `TRUNCATE` on `FormSlug`. Unlinked slug rows remain occupied.
 - Duplicate creates a new form with its own globally unique slug and new field ids.
@@ -125,7 +129,7 @@ Keep the four milestones below. Do not split Milestone 1 into M1a, M1b, and M1c.
   - Add blocks via `+ Add block` button or `/` slash-command menu (all 9 field types).
   - Per-block controls: inline label, placeholder, options editor (for choice/checkbox/dropdown), Required toggle, up/down or drag-and-drop reorder, duplicate, delete.
   - Editable Thank You message at the bottom.
-  - Top bar: Save status indicator, **Preview** modal/mode, **Publish / Unpublish** toggle, and **Copy public link** button once published.
+  - Top bar: Save status indicator, **Preview** modal/mode, **Publish / Unpublish** toggle, and **Copy public link** button once published. Canonical demo forms have no Unpublish or Delete control.
 - API tests for full Forms CRUD and ownership isolation (User B cannot read, edit, or delete User A's forms).
 
 ### Milestone 3 — Public form submission, dashboard and responses
