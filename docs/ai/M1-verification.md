@@ -38,7 +38,8 @@ Milestone 1 scope: foundation, auth, seed, CI, login/register, demo credential p
 | Seed field keys              | Reseed keeps canonical `FormField.seedKey` values and field ids; restored submissions still match those field ids                                            |               |          |           |
 | Demo reserved slugs          | Seed creates `DEMO_RESERVED` rows for `product-feedback-survey` and `beta-waitlist`                                                                          |               |          |           |
 | Slug namespace               | Inserting a duplicate `FormSlug.slug` fails at the database                                                                                                  |               |          |           |
-| FormSlug checks              | `ACTIVE` without `formId`, or `RETIRED` with `formId`, is rejected by the database                                                                           |               |          |           |
+| FormSlug checks              | Deferred SQL checks reject `ACTIVE` without `formId`, or `RETIRED` with `formId`                                                                             |               |          |           |
+| Form slug link               | Inserting a `Form` without `formSlugId` fails; each form has exactly one `FormSlug`                                                                          |               |          |           |
 | Canonical field ids          | Seed writes fixed canonical field ids; reseed keeps those ids                                                                                                |               |          |           |
 | Demo prefill                 | **Use Demo Account** fills credentials and does not auto-login                                                                                               |               |          |           |
 | Dashboard shell              | Signed-in user can open `/dashboard` and log out                                                                                                             |               |          |           |
@@ -89,9 +90,17 @@ Milestone 1 has auth routes only. These checks wait until the matching endpoints
 | Demo slug stays reserved | 2         | Deleting a canonical demo form leaves the slug `DEMO_RESERVED`; public lookup returns `404` until reseed recreates the fixture |
 | Field id preserve        | 2         | `PUT /api/forms/:id` keeps existing field ids; reseed after a canonical field edit keeps submission `fieldId`s matching        |
 | Concurrent slug create   | 2         | Two creates that request the same slug produce two different public slugs                                                      |
+| Slug retry bound         | 2         | Exhausting 8 suffix retries rejects the create                                                                                 |
+| Non-Latin slug           | 2         | A title with no ASCII letters or digits produces the slug `form`                                                               |
+| Slug max length          | 2         | The final slug, including any suffix, is at most 64 characters                                                                 |
+| Duplicate form           | 2         | Duplicate gets a new slug and new field ids                                                                                    |
+| Form delete cascade      | 2         | Deleting a form deletes its submissions                                                                                        |
+| Canonical unpublish      | 2         | Unpublishing a canonical demo form makes its public URL return `404`                                                           |
+| PUT field ownership      | 2         | `PUT` rejects a field id from another form and rejects duplicate field ids                                                     |
+| Form API slug            | 2         | `GET /api/forms` and `GET /api/forms/:id` return the slug from `FormSlug`                                                      |
 | Public slug              | 3         | `/f/:slug` and `GET /api/public/forms/:slug` resolve one published form; retired and unlinked reserved slugs return `404`      |
 | Submission snapshot      | 3         | After a field is edited or deleted, the original submission still renders from `fieldsSnapshot`                                |
-| CSV mixed snapshots      | 3         | CSV headers list current fields in current order, then labels that appear only in older snapshots                              |
+| CSV mixed snapshots      | 3         | CSV columns are keyed by `(fieldId, snapshot label)`; duplicate display labels are disambiguated                               |
 
 ## What these checks cannot see
 
