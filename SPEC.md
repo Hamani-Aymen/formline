@@ -133,7 +133,7 @@ Public form filling is out of scope for Milestone 1. The finished Milestone 1 ap
 - Password validation, blocklist, server-side PostgreSQL sessions, cookie security, Origin validation, `X-Formline-Request`, and rate limiting.
 - Register, login, and dummy unknown-email verification import the module 2 password helper. Module 3 must not copy NFC, Argon2id hashing, or verification.
 - Protected routes return `401` when the session is missing, invalid, expired, or idle.
-- Frontend: Clean Login and Register pages. Register shows **At least 15 characters**. Login has a 1-click **"Use Demo Account"** button that prefills the demo credentials and does not auto-login. Protected `/dashboard` shell with Logout.
+- Frontend: Clean Login and Register pages. Register shows **At least 15 characters**. Login has a 1-click **"Use Demo Account"** button that prefills the demo credentials and does not auto-login. Protected `/dashboard` shell with Logout. A `401` from a failed login stays on `/login` and does not redirect to `/login`.
 - Add the Angular production build to the Docker image and enable the production CSP that works with that built app.
 - API tests for health, register/login/me/logout, and the Milestone 1 security checks in [docs/ai/M1-verification.md](docs/ai/M1-verification.md).
 - Review: authentication security, session lifecycle, UI behavior, route protection, Docker client build, CSP, and logout.
@@ -186,7 +186,7 @@ Public form filling is out of scope for Milestone 1. The finished Milestone 1 ap
 ## 7. Seed contract
 
 - Seed must run in one transaction at PostgreSQL Read Committed isolation. The Prisma interactive transaction sets that level explicitly. The later `FOR UPDATE` statement can then see a reserved slug row committed by a competing seed.
-- If the stored demo password hash does not already verify, seed computes the replacement Argon2id hash with the shared password helper before that transaction starts. The transaction only writes the hash.
+- If the stored demo password hash does not already verify, seed computes the replacement Argon2id hash with the shared password helper before that transaction starts. Password hashing stays outside the transaction. When seed replaces the hash, that same seed transaction updates the hash and deletes existing demo sessions.
 - Seed first inserts the two reserved `FormSlug` rows with `INSERT … ON CONFLICT (slug) DO NOTHING`. It does not upsert those rows. A later statement in the same transaction locks them.
 - Seed must not catch a unique violation and continue in the same transaction. PostgreSQL leaves that transaction aborted unless the error is handled through a savepoint.
 - Seed then locks those reserved `FormSlug` rows with `SELECT … FOR UPDATE`, in slug order `beta-waitlist` then `product-feedback-survey`. Those rows exist even when a canonical form is missing, so two seed runs cannot both recreate the same fixture.
@@ -200,7 +200,7 @@ Public form filling is out of scope for Milestone 1. The finished Milestone 1 ap
   - Submissions: `seedKey` unique per form
 - Canonical field ids and `seedKey` values stay stable across reseeds.
 - Reseed restores the demo account so the canonical password `FormlineDemo2026!` verifies. If the stored hash already verifies, leave the hash unchanged.
-- If reseed replaces the demo password hash, delete existing demo sessions.
+- If reseed replaces the demo password hash, delete existing demo sessions in the same seed transaction as the hash update.
 - Reseed restores the two canonical forms, including properties, publication status, and canonical fields upserted by fixed id. Restoration sets those forms back to `PUBLISHED`. It restores the 6 + 4 canonical submissions identified by `seedKey`, including their `fieldsSnapshot`.
 - If a canonical demo form is missing, reseed recreates it, points the new form at the existing reserved `FormSlug` row, and recreates the canonical fields with the same fixed ids.
 - Reseed does not delete extra demo-owned forms, extra fields on the canonical forms, or extra submissions, including extra submissions on the two canonical forms.
@@ -294,7 +294,8 @@ The Docker build runs `prisma generate` inside the image.
 - Issue a new session token on login
 - Logout deletes that session and clears the cookie
 - Auth checks reject expired or idle sessions and delete those session rows when they are encountered
-- A protected route returns `401` when the session is missing, invalid, expired, or idle. Public routes stay unauthenticated. This MVP does not send a Bearer `WWW-Authenticate` challenge, because sessions travel in cookies.
+- A protected route returns `401` when the session is missing, invalid, expired, or idle. Public routes stay unauthenticated.
+- `401` responses send no `WWW-Authenticate` header. This is a known deviation from RFC 9110, accepted because sessions use cookies, no registered cookie authentication scheme exists, a Bearer challenge would be misleading, and a `Basic` challenge can make browsers show a login dialog.
 - This MVP has no password-change or account-disable endpoint for ordinary users. If either endpoint is added later, it must revoke that user's sessions
 - Absolute lifetime: 7 days
 - Idle timeout: 24 hours, never beyond the absolute lifetime
@@ -309,22 +310,38 @@ The Docker build runs `prisma generate` inside the image.
 
 - Production serves Angular and Express from one origin. Do not enable credentialed CORS in production
 - Local Angular dev origin is allowlisted with credentials
-- State-changing requests require a matching `Origin`. Missing or `null` `Origin` is rejected
+- State-changing requests require a matching `Origin`. Missing, `null`, or foreign `Origin` returns `403`
 - Angular sends `X-Formline-Request: 1` on mutating API calls
-- Express rejects state-changing API requests that lack `X-Formline-Request: 1`
+- Express returns `403` for a state-changing API request that lacks `X-Formline-Request: 1`
 - No state change on GET
-- Login rate limit: 10 failed attempts per 15 minutes per IP. Successful logins do not count
-- Account-level login throttle: 10 failed attempts per 15 minutes per `(IP, normalized email)`. This records the owner rule that one client must not lock `demo@formline.app` for every other visitor
+- Login rate limit: 10 failed attempts per 15 minutes per IP. Successful logins do not count. A limited login returns `429`
+- Account-level login throttle: 10 failed attempts per 15 minutes per `(IP, normalized email)`. A limited pair returns `429`. This records the owner rule that one client must not lock `demo@formline.app` for every other visitor
 - Known limitation: with the same 10 failures / 15 minutes thresholds, one IP attacking one email reaches the IP limit at the same time as the pair limit. The pair throttle therefore does not add a separate blocking threshold under those equal numbers. Guessing spread across many IPs is also not capped. There is no global account lockout, because that would let anyone lock the shared demo account
 - Argon2id protects stored password hashes against offline cracking. Online guessing is limited by password length and the login throttles
-- Register rate limit: 5 attempts per hour per IP
-- Register returns `409` when the normalized email is already taken. That discloses whether an email is registered. Login unknown-email responses stay generic. A generic register response can be reconsidered after the MVP, when email verification is in scope.
+- Register rate limit: 5 attempts per hour per IP. A limited register returns `429`
+- Register returns `409` when the normalized email is already taken. That discloses whether an email is registered. Login unknown-email and wrong-password responses stay generic and return `401`. A generic register response can be reconsidered after the MVP, when email verification is in scope.
 - Rate-limit counters live in process memory. This matches one container. A restart clears counters
 - Express `trust proxy` is configured from `TRUST_PROXY_HOPS`. Production default: `1`. Local default: `false`. Verify live `X-Forwarded-For` behavior during the Milestone 4 Render deploy
-- JSON body limit: 100kb on auth routes
+- JSON body limit: 100kb on auth routes. A larger auth body returns `413`
+- Failed Zod validation returns `400`. Password length and blocklist failures also return `400`
 - `helmet` enabled, including a CSP that works with the built Angular app
 - API errors never return stack traces
 - Logs never contain passwords, cookies, session tokens, or raw session ids
+
+Module 3 failure statuses:
+
+| Failure                                                            | Status                                |
+| ------------------------------------------------------------------ | ------------------------------------- |
+| Missing, invalid, expired, or idle session on a protected route    | `401`                                 |
+| Wrong login password or unknown login email                        | `401` with a generic body             |
+| Missing, `null`, or foreign `Origin` on a state-changing request   | `403`                                 |
+| Missing `X-Formline-Request: 1` on a state-changing API request    | `403`                                 |
+| Auth JSON body larger than 100kb                                   | `413`                                 |
+| Failed Zod validation, password length, or blocklist               | `400`                                 |
+| Login or register rate limit                                       | `429`                                 |
+| Register with an email that already exists                         | `409`                                 |
+| Missing owner-scoped resource, or a resource owned by another user | `404`                                 |
+| Owner delete or unpublish of a canonical form                      | `403` with `CANONICAL_FORM_PROTECTED` |
 
 ## 10. Resolved operational decisions
 
