@@ -11,8 +11,8 @@ coverage
 **/.angular
 .env
 .env.*
-!.env.example
 *.log
+server/generated
 *.sqlite
 *.db
 .DS_Store
