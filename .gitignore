@@ -13,6 +13,7 @@ coverage/
 .angular/
 *.tsbuildinfo
 server/generated/
+client/dist/
 
 # Logs and local databases
 *.log
