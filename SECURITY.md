@@ -17,7 +17,7 @@ The live demo uses deliberately public sandbox credentials:
 - Email: `demo@formline.app`
 - Password: `FormlineDemo2026!`
 
-These credentials are not confidential production secrets. The demo user is a normal form owner. It cannot access other users’ data, change its email or password, or delete itself.
+These credentials are not confidential production secrets. The demo user is a normal form owner. It cannot access other users’ data, change its email or password, or delete itself. It cannot unpublish or delete the two canonical demo forms.
 
 Anyone with the public demo credentials can read and change demo-owned forms and submissions. Do not enter confidential or personal information into the demo account.
 

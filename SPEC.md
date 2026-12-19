@@ -61,14 +61,14 @@ Public slug rules:
 - Ordinary create order in one transaction: insert a new `FormSlug` with `reserved = false`, then insert `Form` with `formSlugId`. There is no reverse update.
 - Only seed may attach a form to an existing reserved `FormSlug` row. Ordinary creates and duplicates always insert a new `FormSlug` row.
 - On a `FormSlug.slug` unique conflict, roll back and retry the whole transaction with a new suffix. Do not continue inside an aborted transaction. Retry at most 8 times. Do not retry unrelated database errors.
-- Requested slug derivation: NFC, trim, lowercase, replace each run of characters outside `[a-z0-9]` with `-`, collapse repeated hyphens, trim hyphens. An empty result becomes `form`. Titles with no ASCII letters or digits, including non-Latin titles, become `form`.
+- Requested slug derivation: NFD, remove combining marks, trim, lowercase, replace each run of characters outside `[a-z0-9]` with `-`, collapse repeated hyphens, trim hyphens. An empty result becomes `form`. `café` becomes `cafe`. Titles with no ASCII letters or digits after that, including non-Latin titles, become `form`. Password hashing still uses NFC and is a separate rule.
 - The final slug, including any suffix, is at most 64 characters. If a suffix is needed, shorten the base so `base-suffix` fits, then trim a trailing hyphen on the base.
 - If the requested slug is taken, reserved, or retired, append `-` plus 4 lowercase alphanumeric characters from a CSPRNG. Retry at most 8 times, then reject the create.
 - Concurrent creates use the same whole-transaction retry bound after a `FormSlug.slug` unique conflict.
 - Ordinary creates and duplicates cannot use a reserved slug.
 - A form slug is fixed at creation. `PUT /api/forms/:id` does not change it.
 - Deleting an ordinary form deletes the form. The `FormSlug` row stays, unlinked, and that slug is never reused. An old public URL must not later open a different form.
-- The demo user may delete or unpublish a canonical demo form. Unpublish makes the public URL return `404` until the form is published again. Delete leaves the reserved `FormSlug` row unlinked. Public lookup then returns `404` until reseed recreates the fixture on that same reserved row.
+- The two canonical demo forms, `product-feedback-survey` and `beta-waitlist`, stay published and cannot be deleted or unpublished. They remain editable. Other demo-owned forms can still be unpublished or deleted. If a canonical form is missing from the database, reseed recreates it on the reserved `FormSlug` row.
 - Deleting a form cascades to its fields and submissions, including extra visitor submissions on that form. Reseed does not delete submissions.
 - A future user-delete cascade may delete forms. Database triggers reject `DELETE` and `TRUNCATE` on `FormSlug`. Unlinked slug rows remain occupied.
 - Duplicate creates a new form with its own globally unique slug and new field ids.
@@ -97,6 +97,8 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
 
 ## 5. Feature requirements
 
+Keep the four milestones below. Do not split Milestone 1 into M1a, M1b, and M1c. Implement each authorized slice as a vertical module: that module's API, UI when the module has UI, tests, and deterministic checks land together. Do not build all backend first and all frontend later. Review each vertical module on its own, then do one last review of the whole milestone.
+
 ### Milestone 1 — Foundation, auth, seed and CI
 
 - Scaffold `/server`, `/client`, `Dockerfile`, `docker-compose.yml`, `.env.example`, `render.yaml`, `.github/workflows/ci.yml`, `.github/dependabot.yml`, `.github/pull_request_template.md`, `session-logs/.gitkeep`. `AGENTS.md` already exists.
@@ -115,9 +117,9 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
   - `GET /api/forms` (list user's forms with response counts and public slug from `FormSlug`)
   - `POST /api/forms` (create blank form with a globally unique slug)
   - `GET /api/forms/:id` (get form + ordered fields + public slug from `FormSlug`)
-  - `PUT /api/forms/:id` (lock the form row, then update title, description, thankYouMessage, status, and full ordered fields list atomically; existing fields keep their ids; new fields omit `id`; reject foreign, unknown, or duplicate field ids)
+  - `PUT /api/forms/:id` (lock the form row, then update title, description, thankYouMessage, status, and full ordered fields list atomically; existing fields keep their ids; new fields omit `id`; reject foreign, unknown, or duplicate field ids; reject unpublish of the two canonical demo forms)
   - `POST /api/forms/:id/duplicate` (clone form + fields as DRAFT with a new globally unique slug and new field ids)
-  - `DELETE /api/forms/:id` (delete the form and cascade fields and submissions; leave the `FormSlug` row in place)
+  - `DELETE /api/forms/:id` (delete the form and cascade fields and submissions; leave the `FormSlug` row in place; reject delete of the two canonical demo forms)
 - Frontend Builder (`/forms/:id/edit`):
   - Minimal Notion/Tally document canvas: inline editable form title and description.
   - Add blocks via `+ Add block` button or `/` slash-command menu (all 9 field types).
@@ -136,7 +138,7 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
   - `GET /api/forms/:id/submissions/export.csv` (RFC-4180 CSV download; column identity is `(fieldId, snapshot label)`; historical columns follow earliest `submittedAt`, then submission `id`, then snapshot `order`; duplicate display labels get ` (2)`, ` (3)`, …)
 - Frontend:
   - **Public Form Page (`/f/:slug`):** Clean, centered, mobile-responsive form with inline validation errors, loading state on submit, custom Thank You screen, and subtle "Built with Formline" footer.
-  - **Dashboard (`/dashboard`):** Form cards/list showing title, Draft/Published badge, response count, last updated, "+ New Form" button, quick Edit / Responses / Copy Link / Duplicate / Delete actions.
+  - **Dashboard (`/dashboard`):** Form cards/list showing title, Draft/Published badge, response count, last updated, "+ New Form" button, quick Edit / Responses / Copy Link / Duplicate / Delete actions. The two canonical demo forms have no Delete or Unpublish action.
   - **Responses Page (`/forms/:id/responses`):** Summary stats (total responses, last submitted), clean responses table, empty state with Copy Link CTA, and **Export CSV** button.
 - API tests for public submission validation (missing required, invalid email, draft rejection), CSV export, ownership checks, and historical submissions remaining readable from `fieldsSnapshot` after field edits or deletes.
 
@@ -185,8 +187,9 @@ The demo credentials are public sandbox credentials. See [SECURITY.md](SECURITY.
 
 - The demo user is a normal form owner, not an administrator.
 - Visitors share one demo account and the same demo data. Demo-owned forms and submissions are visible to anyone using the public credentials. Do not enter confidential information.
-- The demo user can use the product within its own forms, including unpublishing or deleting the canonical demo forms.
-- Unpublishing or deleting a canonical demo form makes its public URL return `404` until the form is published again or reseed recreates it.
+- The demo user can use the product within its own forms, including editing the two canonical demo forms.
+- The demo user cannot unpublish or delete `product-feedback-survey` or `beta-waitlist`. Those public URLs stay available.
+- The demo user can unpublish or delete other demo-owned forms.
 - The demo user cannot change its email, change its password, or delete itself.
 - The demo user cannot read or modify another user's data.
 - **Use Demo Account** prefills credentials. It does not sign the user in automatically.
@@ -286,7 +289,7 @@ The Docker build runs `prisma generate` inside the image.
 - Known limitation: with the same 10 failures / 15 minutes thresholds, one IP attacking one email reaches the IP limit at the same time as the pair limit. The pair throttle therefore does not add a separate blocking threshold under those equal numbers. Guessing spread across many IPs is also not capped. There is no global account lockout, because that would let anyone lock the shared demo account
 - Argon2id protects stored password hashes against offline cracking. Online guessing is limited by password length and the login throttles
 - Register rate limit: 5 attempts per hour per IP
-- Register returns `409` when the normalized email is already taken. That discloses whether an email is registered. Login unknown-email responses stay generic
+- Register returns `409` when the normalized email is already taken. That discloses whether an email is registered. Login unknown-email responses stay generic. A generic register response can be reconsidered after the MVP, when email verification is in scope.
 - Rate-limit counters live in process memory. This matches one container. A restart clears counters
 - Express `trust proxy` is configured from `TRUST_PROXY_HOPS`. Production default: `1`. Local default: `false`. Verify live `X-Forwarded-For` behavior during the Milestone 4 Render deploy
 - JSON body limit: 100kb on auth routes
