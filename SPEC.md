@@ -61,7 +61,7 @@ Public slug rules:
 - Ordinary create order in one transaction: insert a new `FormSlug` with `reserved = false`, then insert `Form` with `formSlugId`. There is no reverse update.
 - Only seed may attach a form to an existing reserved `FormSlug` row. Ordinary creates and duplicates always insert a new `FormSlug` row.
 - On a `FormSlug.slug` unique conflict, roll back and retry the whole transaction with a new suffix. Do not continue inside an aborted transaction. Retry at most 8 times. Do not retry unrelated database errors.
-- Requested slug derivation: NFD, remove combining marks matching `\p{M}`, trim, lowercase, replace each run of characters outside `[a-z0-9]` with `-`, collapse repeated hyphens, trim hyphens. An empty result becomes `form`. `café` becomes `cafe`. Titles with no ASCII letters or digits after that, including non-Latin titles, become `form`. Password hashing still uses NFC and is a separate rule.
+- Requested slug derivation: NFD, remove combining marks matching `\p{M}`, trim, lowercase, replace each run of characters outside `[a-z0-9]` with `-`, collapse repeated hyphens, trim hyphens. An empty result becomes `form`. `café` becomes `cafe`. Titles with no ASCII letters or digits after that, including non-Latin titles, become `form`. Password hashing still uses NFC and is a separate rule. In JavaScript, the combining-mark removal is `replace(/\p{M}/gu, '')`.
 - NFD does not decompose letters such as `ł`, `ø`, `ß`, `æ`, or `đ`. Those characters are then replaced like any other non-`[a-z0-9]` character. `Łódź` becomes `odz`. `Straße` becomes `stra-e`. This MVP does not add a transliteration map.
 - The final slug, including any suffix, is at most 64 characters. If a suffix is needed, shorten the base so `base-suffix` fits, then trim a trailing hyphen on the base.
 - If the requested slug is taken, reserved, or retired, append `-` plus 4 lowercase alphanumeric characters from a CSPRNG. Retry at most 8 times, then reject the create.
@@ -71,7 +71,7 @@ Public slug rules:
 - Deleting an ordinary form deletes the form. The `FormSlug` row stays, unlinked, and that slug is never reused. An old public URL must not later open a different form.
 - A form is canonical when its linked `FormSlug.reserved` is `true`. Application code identifies canonical forms that way. It does not match by title or slug string.
 - Canonical forms stay published and cannot be deleted or unpublished. They remain editable. Other demo-owned forms can still be unpublished or deleted. If a canonical form is missing from the database, reseed recreates it on the reserved `FormSlug` row.
-- `DELETE /api/forms/:id` and any `PUT /api/forms/:id` that sets `status` away from `PUBLISHED` reject a canonical form with HTTP `403` and error code `CANONICAL_FORM_PROTECTED`. The check runs after the form `FOR UPDATE` lock, in the same transaction.
+- `DELETE /api/forms/:id` and any `PUT /api/forms/:id` that sets `status` away from `PUBLISHED` reject a canonical form with HTTP `403` and error code `CANONICAL_FORM_PROTECTED`. The handler establishes ownership first. A non-owner gets the existing non-owner `403` or `404` and does not learn whether the form is canonical. The canonical check then runs after the form `FOR UPDATE` lock, in the same transaction.
 - This protection is application-level. The database does not enforce it.
 - Deleting a form cascades to its fields and submissions, including extra visitor submissions on that form. Reseed does not delete submissions.
 - A future user-delete cascade may delete forms. Database triggers reject `DELETE` and `TRUNCATE` on `FormSlug`. Unlinked slug rows remain occupied.
@@ -118,9 +118,9 @@ Keep the four milestones below. Do not split Milestone 1 into M1a, M1b, and M1c.
 ### Milestone 2 — Form builder and forms API
 
 - Forms CRUD API (all authenticated and owner-scoped):
-  - `GET /api/forms` (list user's forms with response counts and public slug from `FormSlug`)
+  - `GET /api/forms` (list user's forms with response counts, public slug from `FormSlug`, and server-derived `isCanonical` from `FormSlug.reserved`)
   - `POST /api/forms` (create blank form with a globally unique slug)
-  - `GET /api/forms/:id` (get form + ordered fields + public slug from `FormSlug`)
+  - `GET /api/forms/:id` (get form + ordered fields + public slug from `FormSlug` + server-derived `isCanonical` from `FormSlug.reserved`)
   - `PUT /api/forms/:id` (lock the form row, then update title, description, thankYouMessage, status, and full ordered fields list atomically; existing fields keep their ids; new fields omit `id`; reject foreign, unknown, or duplicate field ids; reject unpublish of the two canonical demo forms)
   - `POST /api/forms/:id/duplicate` (clone form + fields as DRAFT with a new globally unique slug and new field ids)
   - `DELETE /api/forms/:id` (delete the form and cascade fields and submissions; leave the `FormSlug` row in place; reject delete of the two canonical demo forms)
@@ -178,7 +178,7 @@ Keep the four milestones below. Do not split Milestone 1 into M1a, M1b, and M1c.
 - Canonical field ids and `seedKey` values stay stable across reseeds.
 - Reseed restores the demo account so the canonical password `FormlineDemo2026!` verifies. If the stored hash already verifies, leave the hash unchanged.
 - If reseed replaces the demo password hash, delete existing demo sessions.
-- Reseed restores the two canonical forms, including properties, publication status, and canonical fields upserted by fixed id. It restores the 6 + 4 canonical submissions identified by `seedKey`, including their `fieldsSnapshot`.
+- Reseed restores the two canonical forms, including properties, publication status, and canonical fields upserted by fixed id. Restoration sets those forms back to `PUBLISHED`. It restores the 6 + 4 canonical submissions identified by `seedKey`, including their `fieldsSnapshot`.
 - If a canonical demo form is missing, reseed recreates it, points the new form at the existing reserved `FormSlug` row, and recreates the canonical fields with the same fixed ids.
 - Reseed does not delete extra demo-owned forms, extra fields on the canonical forms, or extra submissions, including extra submissions on the two canonical forms.
 - There is no demo form-count cap and no expiry for visitor-created demo forms.
