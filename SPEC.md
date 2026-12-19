@@ -38,35 +38,37 @@ IDs use Prisma `uuid(7)`.
 - `Session`: `id`, `userId` (FK → User, cascade), `tokenHash` (unique SHA-256 of the bearer token), `createdAt`, `lastSeenAt`, `expiresAt`
 - `Form`: `id`, `userId` (FK → User, cascade), `formSlugId` (required, unique, FK → FormSlug, `ON DELETE RESTRICT`), `title`, `description?`, `status` (`DRAFT` | `PUBLISHED`), `thankYouMessage`, `createdAt`, `updatedAt`
   - `Form` has no `slug` string column. The public slug lives only on `FormSlug`. See [ADR-001](docs/adr/ADR-001-public-form-slugs.md).
-  - Every form has exactly one `FormSlug` row.
-- `FormSlug`: `id`, `slug` (unique), `state` (`DEMO_RESERVED` | `ACTIVE` | `RETIRED`), `formId?` (unique when present, FK → Form, `ON DELETE RESTRICT`)
+  - Every form points at exactly one `FormSlug` row. That foreign key is the only relationship between the two tables.
+- `FormSlug`: `id`, `slug` (unique), `reserved` (boolean)
   - This table is the only slug identity and uniqueness namespace.
-  - Demo reserved slugs: `product-feedback-survey`, `beta-waitlist`.
-  - Same-row database checks, written in migration SQL: `ACTIVE` requires `formId`; `RETIRED` requires `formId` null; `DEMO_RESERVED` may have `formId` set or null.
-  - Those checks are deferred to commit so create can insert both rows in one transaction.
+  - `FormSlug` has no `formId` back-reference and no `ACTIVE` / `RETIRED` state.
+  - Demo reserved slugs: `product-feedback-survey`, `beta-waitlist`, with `reserved = true`.
+  - A `FormSlug` row that no `Form` references is unlinked. For an ordinary slug, unlinked means retired. Slug rows are never deleted, so a slug cannot be reused.
+  - PostgreSQL `CHECK` constraints cannot be deferred. This schema does not use deferred checks or a circular `FormSlug.formId` link.
 - `FormField`: `id`, `formId` (FK → Form, cascade), `type` (`SHORT_TEXT` | `LONG_TEXT` | `EMAIL` | `NUMBER` | `MULTIPLE_CHOICE` | `CHECKBOXES` | `DROPDOWN` | `RATING` | `HEADING`), `label`, `placeholder?`, `required` (boolean), `options` (Json?, `string[]` for choice/dropdown fields), `order` (Int), `seedKey?` (unique per form when present)
 - `Submission`: `id`, `formId` (FK → Form, cascade), `answers` (Json, keyed by `fieldId`), `fieldsSnapshot` (Json, immutable copy of the fields at submit time), `submittedAt`, `seedKey?` (unique per form when present)
 
 Public slug rules:
 
-- `/f/:slug` and `GET /api/public/forms/:slug` resolve through unique `FormSlug.slug` to the linked form.
+- `/f/:slug` and `GET /api/public/forms/:slug` resolve by unique `FormSlug.slug`, then join to the `Form` whose `formSlugId` equals that row. No matching form returns `404`.
 - `GET /api/forms` and `GET /api/forms/:id` return the slug from `FormSlug`.
-- Public lookup succeeds only when the linked form exists and is `PUBLISHED`, and `FormSlug.state` is `ACTIVE` or linked `DEMO_RESERVED`. Unlinked `DEMO_RESERVED` and `RETIRED` return `404`.
+- Public lookup succeeds only when that joined form exists and is `PUBLISHED`. An unlinked slug, including a retired ordinary slug and an unlinked reserved demo slug, returns `404`.
 - PostgreSQL unique constraint `FormSlug.slug` is the only uniqueness namespace for reserved, active, and retired slugs.
-- Create order in one transaction: insert `FormSlug`, insert `Form` with `formSlugId`, then set `FormSlug.formId`. Deferred checks validate the finished pair at commit.
+- Ordinary create order in one transaction: insert a new `FormSlug` with `reserved = false`, then insert `Form` with `formSlugId`. There is no reverse update.
+- Only seed may attach a form to an existing reserved `FormSlug` row. Ordinary creates and duplicates always insert a new `FormSlug` row.
 - On a `FormSlug.slug` unique conflict, roll back and retry the whole transaction with a new suffix. Do not continue inside an aborted transaction. Retry at most 8 times. Do not retry unrelated database errors.
 - Requested slug derivation: NFC, trim, lowercase, replace each run of characters outside `[a-z0-9]` with `-`, collapse repeated hyphens, trim hyphens. An empty result becomes `form`. Titles with no ASCII letters or digits, including non-Latin titles, become `form`.
 - The final slug, including any suffix, is at most 64 characters. If a suffix is needed, shorten the base so `base-suffix` fits, then trim a trailing hyphen on the base.
 - If the requested slug is taken, reserved, or retired, append `-` plus 4 lowercase alphanumeric characters from a CSPRNG. Retry at most 8 times, then reject the create.
 - Concurrent creates use the same whole-transaction retry bound after a `FormSlug.slug` unique conflict.
-- Ordinary creates and duplicates cannot use a `DEMO_RESERVED` slug.
+- Ordinary creates and duplicates cannot use a reserved slug.
 - A form slug is fixed at creation. `PUT /api/forms/:id` does not change it.
-- Deleting an ordinary form sets its `FormSlug.state` to `RETIRED` and clears `formId` in the same transaction, then deletes the form. Retired slugs are never reused.
-- The demo user may delete or unpublish a canonical demo form. Unpublish makes the public URL return `404` until the form is published again. Delete leaves the slug `DEMO_RESERVED` and unlinked. Public lookup then returns `404` until reseed recreates the fixture.
+- Deleting an ordinary form deletes the form. The `FormSlug` row stays, unlinked, and that slug is never reused. An old public URL must not later open a different form.
+- The demo user may delete or unpublish a canonical demo form. Unpublish makes the public URL return `404` until the form is published again. Delete leaves the reserved `FormSlug` row unlinked. Public lookup then returns `404` until reseed recreates the fixture on that same reserved row.
 - Deleting a form cascades to its fields and submissions, including extra visitor submissions on that form. Reseed does not delete submissions.
-- Every form-deletion path, including a future user-delete cascade, must apply the same `FormSlug` update before the form row is removed.
+- A future user-delete cascade may delete forms. It must not delete `FormSlug` rows. Unlinked slug rows remain occupied.
 - Duplicate creates a new form with its own globally unique slug and new field ids.
-- Milestone 1 inserts the two `DEMO_RESERVED` rows and the seed forms. Reserved-slug rejection on create is enforced when the first create route lands in Milestone 2.
+- Milestone 1 inserts the two reserved `FormSlug` rows and the seed forms. Reserved-slug rejection on create is enforced when the first create route lands in Milestone 2.
 
 Field and submission integrity:
 
@@ -107,7 +109,7 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
   - `GET /api/forms/:id` (get form + ordered fields + public slug from `FormSlug`)
   - `PUT /api/forms/:id` (update title, description, thankYouMessage, status, and full ordered fields list atomically; existing fields keep their ids; reject foreign or duplicate field ids)
   - `POST /api/forms/:id/duplicate` (clone form + fields as DRAFT with a new globally unique slug and new field ids)
-  - `DELETE /api/forms/:id` (update `FormSlug`, then delete the form and cascade fields and submissions)
+  - `DELETE /api/forms/:id` (delete the form and cascade fields and submissions; leave the `FormSlug` row in place)
 - Frontend Builder (`/forms/:id/edit`):
   - Minimal Notion/Tally document canvas: inline editable form title and description.
   - Add blocks via `+ Add block` button or `/` slash-command menu (all 9 field types).
@@ -119,7 +121,7 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
 ### Milestone 3 — Public form submission, dashboard and responses
 
 - Public API (no auth required, rate-limited):
-  - `GET /api/public/forms/:slug` (resolves `FormSlug`, returns the published form + ordered fields; `404` if draft, missing, retired, or reserved-unlinked)
+  - `GET /api/public/forms/:slug` (joins `FormSlug` to `Form` through `Form.formSlugId`, returns the published form + ordered fields; `404` if draft, missing, retired, or reserved-unlinked)
   - `POST /api/public/forms/:slug/submissions` (validates required fields, email/number/option types against the form's schema on the server, stores answers and `fieldsSnapshot`)
 - Responses API (authenticated and owner-scoped):
   - `GET /api/forms/:id/submissions` (paginated/ordered list)
@@ -149,15 +151,15 @@ The full schema is created in Milestone 1 because the Milestone 1 seed creates u
 - Seed runs in one transaction.
 - Natural keys:
   - Demo user: normalized email `demo@formline.app`
-  - Form slugs: `FormSlug` rows `product-feedback-survey` and `beta-waitlist` in state `DEMO_RESERVED`
-  - Forms: linked from those reserved `FormSlug` rows
+  - Form slugs: `FormSlug` rows `product-feedback-survey` and `beta-waitlist` with `reserved = true`
+  - Forms: `Form.formSlugId` points at those reserved `FormSlug` rows
   - Fields: fixed canonical field ids, plus `seedKey` unique per form
   - Submissions: `seedKey` unique per form
 - Canonical field ids and `seedKey` values stay stable across reseeds.
 - Reseed restores the demo account so the canonical password `FormlineDemo2026!` verifies. If the stored hash already verifies, leave the hash unchanged.
 - If reseed replaces the demo password hash, delete existing demo sessions.
 - Reseed restores the two canonical forms, including properties, publication status, and canonical fields upserted by fixed id. It restores the 6 + 4 canonical submissions identified by `seedKey`, including their `fieldsSnapshot`.
-- If a canonical demo form is missing, reseed recreates it, reattaches the same `DEMO_RESERVED` slug, and recreates the canonical fields with the same fixed ids.
+- If a canonical demo form is missing, reseed recreates it, points the new form at the existing reserved `FormSlug` row, and recreates the canonical fields with the same fixed ids.
 - Reseed does not delete extra demo-owned forms, extra fields on the canonical forms, or extra submissions, including extra submissions on the two canonical forms.
 - There is no demo form-count cap and no expiry for visitor-created demo forms.
 - Seed may touch only demo-owned fixture data. Non-demo users and their records stay unchanged.
@@ -214,7 +216,7 @@ The Docker build runs `prisma generate` inside the image.
 - Config file: `server/prisma7.config.ts`
 - Config import for this Prisma 7-only repo: `prisma/config`
 - Milestone 1 must confirm `npx prisma generate` loads `prisma7.config.ts`. If it does not, stop and ask
-- `FormSlug` state checks live in migration SQL as deferred `CHECK` constraints. A Prisma enum alone does not enforce `state` against nullable `formId`.
+- `Form.formSlugId` is required, unique, and references `FormSlug.id`. `FormSlug` has no reverse `formId`. PostgreSQL `CHECK` constraints cannot be deferred, so this schema does not rely on deferred checks.
 - Generated client output: `server/generated/prisma`
 - `server/generated/` stays out of git and out of the Docker build context. The image build generates the client.
 - Construct `PrismaClient` with `PrismaPg`. Bare `new PrismaClient()` is invalid
