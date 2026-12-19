@@ -12,6 +12,7 @@ Always-on process rules live in [`.cursor/rules/`](.cursor/rules/):
 - [`llm-review-evidence.mdc`](.cursor/rules/llm-review-evidence.mdc)
 - [`task-scoped-agent-exploration.mdc`](.cursor/rules/task-scoped-agent-exploration.mdc)
 - [`adr-immutability.mdc`](.cursor/rules/adr-immutability.mdc)
+- [`branch-workflow.mdc`](.cursor/rules/branch-workflow.mdc)
 
 ## Authority
 
@@ -40,12 +41,14 @@ Chat, memory, and other models are input. Code, tests, and locked docs decide.
 
 - TypeScript `strict: true` and `noUncheckedIndexedAccess: true`. No `any`. No suppressed errors.
 - Validate every API payload with Zod.
-- Enforce user ownership on every protected form and response route. Non-owners get `403` or `404`.
+- Enforce user ownership on every protected form and response route. A missing resource and another user's resource both return `404`. Those two cases must be indistinguishable to the caller. Other authorization failures on an owned resource keep their explicitly defined status and error code.
 - Keep the UI minimal, fast, and Tally-inspired: white canvas, crisp typography, generous whitespace, subtle borders, zero clutter.
 - Work one milestone at a time.
 - Do not claim typecheck, build, or tests passed unless that run was actually seen.
 
 ## Git (read-only for agents)
+
+Work lands through feature branches and pull requests. `main` and `develop` are protected. See [`.cursor/rules/branch-workflow.mdc`](.cursor/rules/branch-workflow.mdc).
 
 Agents never run mutating git: `add`, `commit`, `push`, `merge`, `rebase`, `checkout -b`, `reset`, `restore`, `stash`, `clean`, `tag`, `pull`, force-push, or amend. Agents never open, approve, or merge pull requests.
 
@@ -74,4 +77,4 @@ This repository is public.
 
 ## Current authorization
 
-The docs correction pass is written. Milestone 1 implementation stays blocked until the owner separately approves it.
+Work lands through feature branches and pull requests into `develop`, then `main`. Milestone 1 implementation stays blocked until the owner separately approves it.
