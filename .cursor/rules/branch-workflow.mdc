@@ -14,6 +14,6 @@ Owner-locked:
 - `develop` merges into `main` by pull request.
 - Do not commit or push directly to `main` or `develop`.
 
-GitHub ruleset source: [`.github/rulesets/protect-main-and-develop.json`](../../.github/rulesets/protect-main-and-develop.json). Importing and enabling that ruleset is an owner GitHub setting.
+GitHub ruleset source: [`.github/rulesets/protect-main-and-develop.json`](../../.github/rulesets/protect-main-and-develop.json). Importing and enabling that ruleset is an owner GitHub setting. The JSON is a public record, not the live enforcement. If the live GitHub ruleset changes, update the JSON in the same change. After Milestone 1 CI exists and is stable, requiring those CI checks on `main` and `develop` is an owner GitHub setting.
 
 Agents never create branches, push, open pull requests, or merge. See [`git-readonly.mdc`](git-readonly.mdc).
