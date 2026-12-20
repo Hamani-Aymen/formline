@@ -12,6 +12,7 @@
     "typecheck": "prisma generate && tsc --noEmit -p tsconfig.json",
     "lint": "eslint .",
     "test": "prisma generate && vitest run",
+    "test:reset": "tsx src/testing/reset-test-database.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy"
   },
@@ -29,7 +30,9 @@
     "zod": "4.6.7"
   },
   "overrides": {
-    "effect": "3.22.6"
+    "@prisma/config": {
+      "effect": "3.22.6"
+    }
   },
   "devDependencies": {
     "@types/cookie-parser": "1.4.10",
