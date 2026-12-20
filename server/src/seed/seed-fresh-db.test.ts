@@ -1,0 +1,80 @@
+import type pg from "pg";
+import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
+import { createPrismaClient } from "../db.js";
+import { createSideClient, slugRows } from "../testing/seed-harness.js";
+import { requireTestDatabaseUrl } from "../testing/test-database.js";
+import { DEMO_EMAIL } from "./fixtures.js";
+import { runSeed } from "./run-seed.js";
+
+vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
+
+// Opt-in: formline_test permanently holds the two FormSlug rows, so a first-ever seed can only be
+// observed on an empty database. CI creates one per run. Without the flag Vitest reports this file
+// as skipped, never as passed. This test never deletes or truncates anything.
+const ENABLED = process.env["FORMLINE_FRESH_DB_TEST"] === "1";
+
+const RESET_HINT = "run `npm run test:reset` first";
+
+type SlugRow = { id: string; slug: string; reserved: boolean };
+
+describe.skipIf(!ENABLED)("first-ever seed on a fresh database", () => {
+  let side: pg.Client;
+
+  async function reservedSlugs(): Promise<SlugRow[]> {
+    const result = await side.query<SlugRow>(`SELECT "id", "slug", "reserved" FROM "FormSlug" ORDER BY "slug"`);
+    return result.rows;
+  }
+
+  beforeAll(async () => {
+    requireTestDatabaseUrl();
+    side = createSideClient();
+    await side.connect();
+
+    const slugs = await side.query<{ n: string }>(`SELECT count(*) AS n FROM "FormSlug"`);
+    if (Number(slugs.rows[0]?.n) !== 0) {
+      throw new Error(`Precondition failed: FormSlug table is not empty (${RESET_HINT})`);
+    }
+    const users = await side.query<{ n: string }>(`SELECT count(*) AS n FROM "User" WHERE "email" = $1`, [DEMO_EMAIL]);
+    if (Number(users.rows[0]?.n) !== 0) {
+      throw new Error(`Precondition failed: the demo user already exists (${RESET_HINT})`);
+    }
+  });
+
+  afterAll(async () => {
+    await side.end();
+  });
+
+  it("creates both reserved slugs once, with UUIDv7 ids, and keeps them across later seeds", async () => {
+    const first = createPrismaClient(requireTestDatabaseUrl());
+    const second = createPrismaClient(requireTestDatabaseUrl());
+    try {
+      // Fixed insert order means two concurrent first-ever seeds cannot deadlock.
+      const results = await Promise.all([runSeed(first), runSeed(second)]);
+      expect(results.filter((result) => result.userCreated)).toHaveLength(1);
+
+      const created = await reservedSlugs();
+      expect(created.map((row) => ({ slug: row.slug, reserved: row.reserved }))).toEqual([
+        { slug: "beta-waitlist", reserved: true },
+        { slug: "product-feedback-survey", reserved: true },
+      ]);
+
+      const versions = await side.query<{ id: string; version: string; variant: string }>(
+        `SELECT "id", substr("id"::text, 15, 1) AS version, substr("id"::text, 20, 1) AS variant FROM "FormSlug"`,
+      );
+      expect(versions.rows).toHaveLength(2);
+      for (const row of versions.rows) {
+        expect(row.version, row.id).toBe("7");
+        expect(["8", "9", "a", "b"], row.id).toContain(row.variant);
+      }
+
+      const idsAfterFirstSeeds = await slugRows(side);
+      await runSeed(first);
+      await runSeed(second);
+      expect(await slugRows(side)).toEqual(idsAfterFirstSeeds);
+      expect(await reservedSlugs()).toEqual(created);
+    } finally {
+      await first.$disconnect();
+      await second.$disconnect();
+    }
+  });
+});
