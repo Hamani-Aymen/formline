@@ -1,8 +1,8 @@
 # Milestone 1, Module 2 plan: Demo Data and Seed Lifecycle
 
-Status: **PLAN ONLY (revision 4).** No `src/` code, schema, migration, workflow, `SPEC.md`, or dependency change is authorized by this document. Implementation needs a separate owner approval that names this revision.
+Status: **PLAN ONLY (revision 5).** No `src/` code, schema, migration, workflow, `SPEC.md`, or dependency change is authorized by this document. Implementation needs a separate owner approval that names this revision.
 
-Branch: `feat/m1-module-2-seed-lifecycle`. Revision 1 is commit `b0694f3`, revision 2 is `e1df9bf`. Revisions 3 and 4 respond to the second and third rounds of two independent reviews (section 8).
+Branch: `feat/m1-module-2-seed-lifecycle`. Revision 1 is commit `b0694f3`, revision 2 is `e1df9bf`. Revisions 3, 4 and 5 respond to the second, third and fourth rounds of two independent reviews (section 8).
 
 **Implementation gates still open:** owner decisions D3, D4, D7, D10, Q3 (section 5) and, because D10 extends a SPEC rule, an explicit owner authorization of the separate `SPEC.md` line 202 amendment recorded in section 5. Reviewer recommendations are not owner decisions; none of these is treated as approved until the owner says so.
 
@@ -28,7 +28,7 @@ Raw outputs were captured on 2026-12-20 on Node 26.15.1 and are reproduced in th
 | `argon2.verify` on stored-hash inputs behaves in **three** ways: returns `true`, returns `false`, or throws, and the thrown type and message vary. See the matrix in 4.1 | Node script run in `server/` |
 | `argon2.verify` returns `true` for a valid hash of the right password with **other parameters** (`m=4096`) and with **other variants** (`argon2i`, `argon2d`) | same matrix |
 | `argon2@0.45.3` exports `needsRehash`. It returns `true` for the `m=4096` hash. For `argon2i` and `argon2d` hashes created with the **locked** memory, time and parallelism values (the exact inputs tested) it returns `false`, so on those inputs it does not flag the wrong variant. It throws `TypeError` on a malformed hash. It is not used | same script |
-| `argon2.hash` with the project options yields a 22-character salt part (16 bytes) and a 43-character digest part (32 bytes), unpadded. Passing `saltLength: 16, hashLength: 32` explicitly gives the same lengths. 300 fresh hashes all matched the strict pattern in 4.1 | script, `server/` |
+| `argon2.hash` with the project options yields a 22-character salt part (16 bytes) and a 43-character digest part (32 bytes), unpadded. 300 fresh hashes all matched the strict pattern in 4.1. **Correction to revision 4:** `saltLength` is **not** a supported option in `argon2@0.45.3`. `argon2.d.cts` lists `hashLength` (line 17) and `salt?: Buffer` (line 23) and no `saltLength`; `argon2.cjs` defaults `hashLength: 32` (line 30) and generates the salt with `randomBytes(16)` when none is given (line 90). Revision 4's experiment that "passing `saltLength: 16` gives the same lengths" proved nothing, because the property is ignored. Found by an independent review and confirmed in the installed package | `server/node_modules/argon2/argon2.d.cts`, `argon2.cjs` |
 | `@prisma/adapter-pg@7.10.1` `startTransaction` sends `BEGIN` and then, when an isolation level is passed, `SET TRANSACTION ISOLATION LEVEL <level>` as the next statement, before control returns to the transaction callback | `adapter-pg/dist/index.js` lines 755 to 761 |
 | PostgreSQL rejects `SET TRANSACTION ISOLATION LEVEL` after any query, and `set_config(...)` is a query: `BEGIN; set_config; SET TRANSACTION ISOLATION LEVEL` fails with `25001`. The order `BEGIN; SET TRANSACTION ISOLATION LEVEL READ COMMITTED; set_config('lock_timeout', '25000ms', true)` works and shows `read committed` and `25s` | script against `formline_test` |
 | `set_config('lock_timeout', $1, true)` accepts a bound parameter. `2147483647ms` is accepted, `2147483648ms` fails with `22023`, `0ms` is accepted and **disables** the timeout, and `1ms; DROP TABLE x` fails with `22023`. The setting does not survive `COMMIT` | same script |
@@ -54,7 +54,7 @@ Not yet verified (proven at implementation, not assumed): that the Prisma client
 
 Exports only:
 
-- `hashPassword(plain: string): Promise<string>`: NFC normalize, then `argon2.hash` with `argon2id`, `memoryCost: 19456`, `timeCost: 2`, `parallelism: 1`, and the lengths made explicit as `saltLength: 16`, `hashLength: 32` (they equal the package defaults, verified in section 3, so the locked format no longer depends on a default).
+- `hashPassword(plain: string): Promise<string>`: NFC normalize, then `argon2.hash` with `argon2id`, `memoryCost: 19456`, `timeCost: 2`, `parallelism: 1`, and `hashLength: 32` made explicit (it equals the package default, so the digest length no longer depends on a default). There is no `saltLength` option in the pinned package. The 16-byte salt is guaranteed by the pinned library, which calls `randomBytes(16)` when no `salt` is passed (section 3). The plan does not pass a custom `salt`. The tests asserting a 22-character salt part and a 43-character digest part therefore also guard against a future `argon2` upgrade changing the salt size.
 - `verifyPassword(hash: string, plain: string): Promise<boolean>`: NFC normalize, then `argon2.verify`. Strict: it does not swallow errors.
 - `isLockedFormatHash(hash: string): boolean`: a pure structural check of the **complete** encoding, with exact lengths and canonical unpadded Base64. It never calls argon2 and never throws. Pattern (no unbounded quantifier, so there is no backtracking risk on a long database value):
 
@@ -62,7 +62,7 @@ Exports only:
   ^\$argon2id\$v=19\$m=19456,t=2,p=1\$[A-Za-z0-9+/]{21}[AQgw]\$[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]$
   ```
 
-  Reasoning: the salt part is 16 bytes = 128 bits in 22 Base64 characters (132 bits), so the last 4 bits are zero and the last character must be one of `A Q g w`. The digest part is 32 bytes = 256 bits in 43 characters (258 bits), so the last 2 bits are zero and the last character must be one of `A E I M Q U Y c g k o s w 0 4 8`. Padding `=` and URL-safe characters are rejected. A test checks the pattern against 300 fresh hashes (all matched in the experiment) and the two last-character sets by brute force over all 64 characters.
+  Reasoning: the salt part is 16 bytes = 128 bits in 22 Base64 characters (132 bits), so the last 4 bits are zero and the last character must be one of `A Q g w`. The digest part is 32 bytes = 256 bits in 43 characters (258 bits), so the last 2 bits are zero and the last character must be one of `A E I M Q U Y c g k o s w 0 4 8`. Padding `=` and URL-safe characters are rejected. The pattern has **no `m` flag**, so `$` matches only at the true end of input and `^` only at the true start; the tests include the valid hash with a trailing `"\n"` and with a leading space, both of which must be rejected. A test checks the pattern against 300 fresh hashes (all matched in the experiment) and the two last-character sets by brute force over all 64 characters.
 
 Observed behavior of `argon2.verify(hash, 'FormlineDemo2026!')` on stored-hash inputs:
 
@@ -104,7 +104,7 @@ Conclusion: thrown **types and messages are not uniform** (several `TypeError` m
 - Invalid stored encoding (`isLockedFormatHash` false: malformed, wrong variant, wrong version, wrong parameters, wrong lengths, non-canonical Base64): non-conforming. `verifyPassword` is **not called**.
 - Locked-format, correct password: `verifyPassword` returns `true`; keep the hash.
 - Locked-format, wrong password (including a random exact-length canonical value that is not a real hash): `verifyPassword` returns `false`; replace.
-- Anything thrown by `verifyPassword` on a locked-format value is unexpected (for example a runtime failure) and **propagates**, failing the seed loudly. The test suite includes exact-length canonical random strings to show `verify` returns `false` for them; that is evidence for the sampled inputs, not a proof for every possible string.
+- Anything thrown by `verifyPassword` on a locked-format value is unexpected (for example a runtime failure) and **propagates**, failing the seed loudly. The test suite includes exact-length canonical random strings to show `verify` returns `false` for them; that is evidence for the sampled inputs, not a proof for every possible string. Failure mode, stated explicitly: if `verifyPassword` ever throws on a locked-format value, the seed fails loudly, and a login using the same helper would return a `500` unless Module 3 wraps it (Module 3 carry-forward, `M1-verification.md`). The error messages in the matrices (`Salt is too short`, `Output pointer is NULL`, `pchstr ...`) come from the native binding and the package and may change on an `argon2` upgrade. **No test pins any of those messages.** Tests assert only outcomes: `isLockedFormatHash` returns `false`, the seed does not crash, and the hash is replaced.
 
 This settles hash-policy compliance (4.3, D10) without `needsRehash`. Neither the password nor the stored hash is ever put in an error message or log line.
 
@@ -135,7 +135,7 @@ Transaction: `prisma.$transaction(fn, { isolationLevel: ReadCommitted, maxWait: 
 Before the callback runs, the adapter has already sent `BEGIN` and `SET TRANSACTION ISOLATION LEVEL READ COMMITTED` (section 3). That order is mandatory: a `set_config` before it fails with `25001`. So the first statement of the callback is:
 
 0. `SELECT set_config('lock_timeout', $1, true)` with the bound value `'<lockTimeoutMs>ms'` (default 25 000 ms; the value was validated as an integer from 1 to 2 147 483 647, and it is a bound parameter, never interpolated into SQL). `is_local = true` scopes it to this transaction. A stuck seed then fails on the database side with `55P03` and rolls back. PostgreSQL's `lock_timeout` applies **per lock acquisition**, not to the whole transaction, so Prisma's `timeout: 30_000` remains the separate overall bound, and Prisma's `timeout` is not assumed to cancel a lock wait.
-1. Assert both settings took effect inside the transaction, and throw otherwise: `current_setting('transaction_isolation') = 'read committed'`, and `(SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout') = <lockTimeoutMs>` (`pg_settings` reports milliseconds for this setting).
+1. Assert both settings took effect inside the transaction, and throw otherwise: `current_setting('transaction_isolation') = 'read committed'`, and `(SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout') = <lockTimeoutMs>` (`pg_settings` reports milliseconds for this setting; that unit is from PostgreSQL documentation and memory, not observed in this repo yet. The first implementation run must paste the observed value, and the assertion is exact equality only. Until then the claim is unverified.)
 2. Insert the reserved slugs with **two statements in the same order as the locks**: `INSERT INTO "FormSlug" (id, slug, reserved) VALUES ($1, 'beta-waitlist', true) ON CONFLICT (slug) DO NOTHING`, then the same for `product-feedback-survey`. Not an upsert. Ids come from `crypto.randomUUIDv7()`. A fixed order prevents two concurrent first runs from deadlocking on opposite insert orders.
 3. `SELECT id FROM "FormSlug" WHERE slug = $1 FOR UPDATE`, one statement per slug, same order.
 4. Demo user: `SELECT id, "passwordHash" FROM "User" WHERE email = $1 FOR UPDATE` and compare with the snapshot:
@@ -286,7 +286,10 @@ Essential. Then, required before Module 2 is accepted, the fresh-database proof:
 ```powershell
 npm run test:reset
 $env:FORMLINE_FRESH_DB_TEST = "1"; npx vitest run src/seed/seed-fresh-db.test.ts; Remove-Item Env:FORMLINE_FRESH_DB_TEST
+npm test
 ```
+
+The last `npm test` is part of the proof: after the fresh-database run `formline_test` holds the seeded demo user, forms and the two slug rows, and the default suite (including the Module 1 `form-slug.test.ts` and every seed test, which must tolerate pre-existing demo data) has to pass on that state.
 
 What `npm run test:reset` touches (read from `server/src/testing/reset-test-database.ts` and `test-database.ts`): it refuses to run unless `TEST_DATABASE_URL` is a `postgres(ql):` URL on a loopback host naming a database called exactly `formline_test`. It then runs the installed Prisma CLI `migrate reset --force` with `DATABASE_URL` overridden to that URL, so the development database `formline` is not the target. The effect is destructive for `formline_test`: the schema is dropped and recreated and every migration is reapplied, which removes **all rows, including the permanent `FormSlug` rows** (a schema drop does not fire the row triggers). That is exactly what the fresh-database test needs and why no row is ever deleted by hand. Caveat: `prisma7.config.ts` has no `seed` key today, so the reset does not seed. If a later change wires `prisma db seed` or `migrations.seed`, the reset would seed as well and the test's empty-table precondition would fail; keep that wiring out unless this test is adapted (the seed-on-reset behavior is Prisma's documented behavior and was not run here).
 
@@ -318,9 +321,9 @@ Current text (verified):
 
 Proposed replacement of the second sentence:
 
-> If the stored hash verifies the demo password and is an Argon2id encoding with version 19 and the locked parameters (`m=19456,t=2,p=1`), leave it unchanged. Otherwise replace it with a hash in the locked format and delete the demo user's existing sessions in the same seed transaction.
+> If the stored hash verifies the demo password and is an Argon2id encoding with version 19 and the locked parameters (`m=19456,t=2,p=1`), leave it unchanged. Otherwise replace it with a hash in the locked format.
 
-Line 203 already requires deleting sessions whenever the hash is replaced, so it needs no change. The wording follows the reviewer proposal and keeps the precise format check in `docs/ai/M1-module-2-plan.md` section 4.1, not in `SPEC.md`.
+Line 203 (verified: "If reseed replaces the demo password hash, delete existing demo sessions in the same seed transaction as the hash update...") already requires deleting sessions whenever the hash is replaced, so the amendment deliberately does not repeat that and line 203 needs no change. The precise format check (exact lengths, canonical Base64) stays in `docs/ai/M1-module-2-plan.md` section 4.1, not in `SPEC.md`.
 
 Engineering choices made in this plan (owner may veto): D1 (logic in `src/seed/`, thin `prisma/seed.ts`, `tsconfig.json` include), D2 (`npm run seed` only), D5 (3 attempts), D6 (`maxWait` 10 s, `timeout` 30 s, `lock_timeout` 25 s; Prisma defaults of 2 s and 5 s are shorter than a wait for in-flight submissions that hold `FOR SHARE`), D8 (no index now), D9 (use `M1-verification.md`).
 
@@ -343,6 +346,20 @@ Reading: PostgreSQL [explicit locking](https://www.postgresql.org/docs/16/explic
 Plain language: the seed makes sure the two reserved slug rows exist, then locks them, then the demo user, then the canonical forms, always in that order, so two seeds started together queue instead of colliding. Passwords are hashed before the transaction opens. The seed decides whether the stored demo hash is acceptable by checking its shape first (it must be Argon2id with our exact parameters), then whether it verifies. Anything else is replaced, and the demo user's sessions are deleted in the same transaction. If the demo user changes between the early check and the locked check, the seed starts over, at most three times. Rejected: catching argon2 errors to detect corruption (messages and types are not uniform), `needsRehash` (returned `false` for `argon2i` and `argon2d` hashes with the locked numeric parameters), a loose Base64 pattern (let 1-character salt and digest values through to a throwing `verify`), upserting slug rows, catching a unique violation and continuing, hashing inside the transaction, and a failure hook in production code.
 
 ## 8. Review dispositions
+
+### Revision 5 (fourth review round)
+
+| Review point | Disposition |
+| ------------ | ----------- |
+| `saltLength` is not a supported option (ChatGPT, blocker) | **Confirmed in the installed package** (`argon2.d.cts` has `hashLength` and `salt` only; `argon2.cjs` uses `randomBytes(16)`). Removed. My revision 4 claim that the experiment showed the option works was wrong, because the property is silently ignored. `hashLength: 32` stays |
+| Regex `$` anchor, no `m` flag, trailing newline test (Claude 1) | Stated; trailing-newline and leading-space tests added |
+| `pg_settings` unit asserted from memory (Claude 2) | Marked unverified; first implementation run pastes the observed value; exact equality |
+| Native error messages must not be pinned (Claude 3) | Stated explicitly; tests assert outcomes only |
+| Sampled `false` result needs a failure mode (Claude 4) | Failure mode written; Module 3 carry-forward extended |
+| Default `npm test` must pass after the fresh-DB run (Claude 5) | `npm test` added after the fresh-DB step |
+| D10 amendment duplicates line 203 (Claude 6) | Verified line 203; amendment shortened to the first clause plus "otherwise replace it" |
+| Row widths (Claude 7) | Skipped, cosmetic |
+| Reviewer decisions on D3, D4, D7, D10, Q3, D11, and the SPEC edit | Recommendations only. The owner has not stated them, so Q3 and the SPEC amendment are **not** applied |
 
 ### Revision 4 (third review round)
 
