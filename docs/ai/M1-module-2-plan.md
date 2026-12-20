@@ -1,8 +1,8 @@
 # Milestone 1, Module 2 plan: Demo Data and Seed Lifecycle
 
-Status: **PLAN ONLY (revision 5).** No `src/` code, schema, migration, workflow, `SPEC.md`, or dependency change is authorized by this document. Implementation needs a separate owner approval that names this revision.
+Status: **PLAN ONLY (revision 6).** No `src/` code, schema, migration, workflow, `SPEC.md`, or dependency change is authorized by this document. Implementation needs a separate owner approval that names this revision.
 
-Branch: `feat/m1-module-2-seed-lifecycle`. Revision 1 is commit `b0694f3`, revision 2 is `e1df9bf`. Revisions 3, 4 and 5 respond to the second, third and fourth rounds of two independent reviews (section 8).
+Branch: `feat/m1-module-2-seed-lifecycle`. Revision 1 is commit `b0694f3`, revision 2 is `e1df9bf`, revision 3 is `7891eb0`, revision 4 is `fac47b1`, revision 5 is `81eb02b`. Revisions 3 to 6 respond to the second to fifth rounds of two independent reviews (section 8). Revision 6 only adds one test and records dispositions.
 
 **Implementation gates still open:** owner decisions D3, D4, D7, D10, Q3 (section 5) and, because D10 extends a SPEC rule, an explicit owner authorization of the separate `SPEC.md` line 202 amendment recorded in section 5. Reviewer recommendations are not owner decisions; none of these is treated as approved until the owner says so.
 
@@ -262,6 +262,7 @@ Harness (all in test files):
 | **Lock timeout:** side client holds a slug lock past `lockTimeoutMs`; seed fails with `55P03` and the database is unchanged. **Only this test passes a short value (500 ms).** Every other lock-wait test uses the default 25 000 ms, so slow CI machines cannot trip them. A separate unit test shows `runSeed` rejects `0`, negative numbers, non-integers, `NaN`, and values above `2_147_483_647` before opening a transaction | Seed lock timeout |
 | **Rollback after all writes.** Pre-state is modified: valid wrong-password hash, a demo session, a canonical field relabelled, a canonical submission changed, a canonical form `DRAFT`, an extra form. The side client creates a test-only function and trigger, both with names unique to the test (for example `formline_test_inject_failure`), `BEFORE INSERT OR UPDATE ON "Submission" FOR EACH ROW WHEN (NEW."seedKey" = 'pf-sub-6')`, raising an exception whose message includes a fixed marker and `NEW."seedKey"`. Setup: `DROP ... IF EXISTS` first, `CREATE` in `beforeAll`, `DROP` in `afterAll` (and a `finally`). `CREATE TRIGGER` takes a strong lock on `Submission`, so this file never runs concurrently with others (already serial). The test asserts all three: (1) the seed rejects with that exact database error; (2) the error text names `pf-sub-6`, which by the fixed write order of 4.3 is the final fixture write; (3) a full snapshot of demo user, sessions, forms, fields and submissions equals the pre-seed snapshot. Two variants run, so the claim is tied to a real statement each time: the `pf-sub-6` row **exists** in the pre-state (the seed's upsert issues an `UPDATE`), and the `pf-sub-6` row was deleted beforehand (the upsert issues an `INSERT`) | Seed rollback atomicity |
 | A fixed canonical field id sits on the wrong form: seed throws the integrity error and writes nothing | Canonical ownership integrity |
+| **Canonical `seedKey` with an unexpected id:** a field on the correct canonical form carries a canonical `seedKey` (for example `pf-rating`) but not the fixed canonical id. Seed throws the dedicated integrity error before any restoration write, and a full snapshot of demo user, sessions, forms, fields and submissions equals the pre-seed snapshot. This is a different corruption from the wrong-form case, and it must be the dedicated error, not the raw `FormField_formId_seedKey_key` unique violation | Canonical ownership integrity |
 | Canonical form owned by a non-demo user: seed throws and that user's rows are unchanged | Canonical ownership integrity |
 | `randomUUIDv7` output used by seed has version nibble `7` and variant `8` to `b` (generator unit test) | Slug id UUIDv7 (generator) |
 | Hashes match `^\$argon2id\$v=19\$m=19456,t=2,p=1\$` and verify with `FormlineDemo2026!` | Password hashing, Shared password helper |
@@ -346,6 +347,15 @@ Reading: PostgreSQL [explicit locking](https://www.postgresql.org/docs/16/explic
 Plain language: the seed makes sure the two reserved slug rows exist, then locks them, then the demo user, then the canonical forms, always in that order, so two seeds started together queue instead of colliding. Passwords are hashed before the transaction opens. The seed decides whether the stored demo hash is acceptable by checking its shape first (it must be Argon2id with our exact parameters), then whether it verifies. Anything else is replaced, and the demo user's sessions are deleted in the same transaction. If the demo user changes between the early check and the locked check, the seed starts over, at most three times. Rejected: catching argon2 errors to detect corruption (messages and types are not uniform), `needsRehash` (returned `false` for `argon2i` and `argon2d` hashes with the locked numeric parameters), a loose Base64 pattern (let 1-character salt and digest values through to a throwing `verify`), upserting slug rows, catching a unique violation and continuing, hashing inside the transaction, and a failure hook in production code.
 
 ## 8. Review dispositions
+
+### Revision 6 (fifth review round)
+
+| Review point | Disposition |
+| ------------ | ----------- |
+| Missing test for a canonical `seedKey` with an unexpected id (ChatGPT) | Accepted. Test row added in 4.7; the integrity check itself was already in 4.3 step 6 |
+| Salt guarantee is for 0.45.3 only (Claude) | Already covered: exact pin plus the 22-character salt guard test |
+| Check the `saltLength` claim yourself (Claude) | Done in revision 5 from the installed package; the owner can re-run `Select-String -Path server\node_modules\argon2\argon2.d.cts -Pattern "saltLength\|hashLength\|salt"` |
+| Reviewer decisions on D3, D4, D7, D10, Q3, D11 and the SPEC edit | Recommendations only. The owner still has not stated them, so Q3 and the `SPEC.md` line 202 amendment remain **not applied** |
 
 ### Revision 5 (fourth review round)
 
