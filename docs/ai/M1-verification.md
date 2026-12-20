@@ -191,7 +191,7 @@ Facts and obligations found in Module 1 that Modules 2 and 3 inherit. They autho
 - **Module 3, email:** trim and lowercase email on register and on login (`SPEC.md` stores it trimmed and lowercased).
 - **Module 3, demo password:** test that replacing the demo password hash invalidates an existing demo cookie (see the Module 2 "Demo session revoke" row).
 - **Module 3, error envelope:** decide the API error envelope before building auth routes. Current bodies are placeholders.
-- **Later docs PR, ruleset:** `.github/rulesets/protect-main-and-develop.json` has only `deletion`, `non_fast_forward` and `pull_request` (0 required approvals) and no required status checks. Compare it with the live GitHub ruleset and update the JSON in the same change if they differ. Requiring CI checks is an owner GitHub setting once CI is stable.
+- **Ruleset record (done in the Module 1 PR):** `.github/rulesets/protect-main-and-develop.json` now matches the live ruleset (`required_reviewers: []` and `require_extra_approval_for_unattributed_changes: true` were live-only) and adds a `required_status_checks` rule for `verify` (GitHub Actions app id `15368`, `strict_required_status_checks_policy: false`). The JSON is a record. The live ruleset (id `29976577`) requires `verify` only after the owner applies the JSON in GitHub. Until then merges are not blocked on a red `verify`.
 
 ## Deferred to later milestones
 
