@@ -1,3 +1,8 @@
+# Fixed project name so the network is always `formline_default`, whatever the clone directory is called.
+name: formline
+
+# Production-like local stack: the app runs as NODE_ENV=production (same-origin, no CORS).
+# Browser development against the Angular dev server uses `npm run dev` on the host with `.env`.
 services:
   db:
     image: postgres:16

@@ -25,6 +25,11 @@ ENV PORT=3000
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+# The Prisma CLI is present in this image only because `prisma` is an optional peer of
+# `@prisma/client`, so `npm prune --omit=dev` keeps it. That is accidental, not a deliberate
+# migration path. Observed in this image: `prisma migrate status` fails because OpenSSL is not
+# installed and the non-root user cannot write the engine files under node_modules. Production
+# migration delivery is decided separately.
 COPY --from=build /app/prisma ./prisma
 COPY --from=build /app/prisma7.config.ts ./prisma7.config.ts
 
