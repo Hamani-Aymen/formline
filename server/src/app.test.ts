@@ -30,6 +30,48 @@ describe("health and routing without a database", () => {
     expect(String(logged.mock.calls[0]?.[0])).not.toContain("secret");
   });
 
+  it("returns 503 within the timeout when the database query never settles", async () => {
+    const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const app = createApp(
+      stubPrisma(() => new Promise<never>(() => undefined)),
+      readEnv({ ...BASE_ENV, NODE_ENV: "test" }),
+      { healthTimeoutMs: 50 },
+    );
+
+    const started = Date.now();
+    const response = await request(app).get("/api/health");
+
+    expect(response.status).toBe(503);
+    expect(response.body).toEqual({ status: "error", database: "down" });
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(String(logged.mock.calls[0]?.[0])).toContain("HealthTimeoutError");
+  });
+
+  it("does not surface an unhandled rejection when a timed-out query fails later", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const unhandled = vi.fn();
+    process.once("unhandledRejection", unhandled);
+    let rejectLate: (reason: Error) => void = () => undefined;
+    const app = createApp(
+      stubPrisma(
+        () =>
+          new Promise<never>((_resolve, reject) => {
+            rejectLate = reject;
+          }),
+      ),
+      readEnv({ ...BASE_ENV, NODE_ENV: "test" }),
+      { healthTimeoutMs: 20 },
+    );
+
+    const response = await request(app).get("/api/health");
+    rejectLate(new Error("late failure"));
+    await new Promise((resolve) => setTimeout(resolve, 50));
+    process.removeListener("unhandledRejection", unhandled);
+
+    expect(response.status).toBe(503);
+    expect(unhandled).not.toHaveBeenCalled();
+  });
+
   it("returns 200 when the database query succeeds", async () => {
     const app = createApp(
       stubPrisma(() => Promise.resolve([{ "?column?": 1 }])),
@@ -64,13 +106,16 @@ describe("request security defaults", () => {
     expect(response.headers["access-control-allow-credentials"]).toBe("true");
   });
 
-  it("never sends credentialed CORS in production", async () => {
+  it("does not mount CORS in production (same-origin)", async () => {
     const app = createApp(
       stubPrisma(() => Promise.resolve([])),
-      readEnv({ ...BASE_ENV, NODE_ENV: "production" }),
+      readEnv({ ...BASE_ENV, NODE_ENV: "production", CLIENT_ORIGIN: origin }),
     );
     const response = await request(app).get("/api/health").set("Origin", origin);
+    expect(response.status).toBe(200);
+    expect(response.headers["access-control-allow-origin"]).toBeUndefined();
     expect(response.headers["access-control-allow-credentials"]).toBeUndefined();
+    expect(response.headers["vary"]).toBeUndefined();
   });
 
   it("trusts one proxy hop in production and none locally", () => {
