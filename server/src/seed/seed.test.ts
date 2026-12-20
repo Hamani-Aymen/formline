@@ -323,6 +323,19 @@ describe("seed idempotency", () => {
     );
     expect(result.rows).toEqual([{ name: DEMO_NAME }]);
   });
+
+  it("keeps an existing demo user's name on reseed (the name is a creation-only value)", async () => {
+    await runSeed(prisma);
+    await side.query(`UPDATE "User" SET "name" = 'Renamed Demo' WHERE "email" = $1`, [DEMO_EMAIL]);
+
+    await runSeed(prisma);
+
+    const result = await side.query<{ name: string }>(
+      `SELECT "name" FROM "User" WHERE "email" = $1`,
+      [DEMO_EMAIL],
+    );
+    expect(result.rows).toEqual([{ name: "Renamed Demo" }]);
+  });
 });
 
 describe("preservation and restoration", () => {

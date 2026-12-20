@@ -31,20 +31,27 @@ describe.skipIf(!ENABLED)("first-ever seed on a fresh database", () => {
   }
 
   async function raceBlockedSeeds(first: PrismaClient, second: PrismaClient): Promise<SeedResult[]> {
+    const runs: Promise<SeedResult>[] = [];
+    const start = (client: PrismaClient): void => {
+      const run = runSeed(client);
+      // A rejection before the awaits below must not be reported as unhandled.
+      run.catch(() => undefined);
+      runs.push(run);
+    };
     await side.query("BEGIN");
     try {
       await side.query(`LOCK TABLE "FormSlug" IN SHARE ROW EXCLUSIVE MODE`);
-      const firstRun = runSeed(first);
-      const secondRun = runSeed(second);
-      // A rejection before the await below must not be reported as unhandled.
-      firstRun.catch(() => undefined);
-      secondRun.catch(() => undefined);
+      start(first);
+      start(second);
       await waitForSeedLockWait(side, 2);
       await side.query("COMMIT");
-      return await Promise.all([firstRun, secondRun]);
+      return await Promise.all(runs);
     } finally {
-      // After COMMIT this is a harmless "no transaction in progress" warning, not an error.
+      // After COMMIT this ROLLBACK is a harmless "no transaction in progress" warning. After an
+      // early failure it releases the table lock, and both seeds are settled before the clients
+      // are disconnected. The original failure is still the one reported.
       await side.query("ROLLBACK");
+      await Promise.allSettled(runs);
     }
   }
 
