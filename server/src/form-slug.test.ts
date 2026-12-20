@@ -1,6 +1,6 @@
 import { randomUUID } from "node:crypto";
 import pg from "pg";
-import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 import { requireTestDatabaseUrl } from "./testing/test-database.js";
 
 const { Client, DatabaseError } = pg;
@@ -17,6 +17,10 @@ const REJECT_REMOVAL = "FormSlug rows cannot be deleted or truncated";
 const REJECT_MUTATION = "FormSlug slug and reserved are immutable";
 
 const client = new Client({ connectionString: requireTestDatabaseUrl() });
+
+// Users created by a test are deleted afterwards (cascade removes their forms).
+// FormSlug rows are never deleted: the database forbids it.
+const createdUserIds: string[] = [];
 
 function uniqueLabel(prefix: string): string {
   return `${prefix}-${randomUUID()}`;
@@ -46,6 +50,7 @@ async function insertUser(): Promise<string> {
     id,
     `${uniqueLabel("owner")}@example.test`,
   ]);
+  createdUserIds.push(id);
   return id;
 }
 
@@ -67,6 +72,12 @@ async function count(table: "FormSlug" | "Form", id: string): Promise<number> {
 describe("FormSlug and Form persistence (test database)", () => {
   beforeAll(async () => {
     await client.connect();
+  });
+
+  afterEach(async () => {
+    if (createdUserIds.length > 0) {
+      await client.query(`DELETE FROM "User" WHERE "id" = ANY($1::uuid[])`, [createdUserIds.splice(0)]);
+    }
   });
 
   afterAll(async () => {

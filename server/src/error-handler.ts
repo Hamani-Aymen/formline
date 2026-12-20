@@ -1,5 +1,6 @@
 import type { NextFunction, Request, Response } from "express";
 
+// Placeholder error bodies. The API error envelope is decided in Module 3.
 const CLIENT_ERROR_CODES: Readonly<Record<number, string>> = {
   400: "BAD_REQUEST",
   413: "PAYLOAD_TOO_LARGE",
