@@ -15,6 +15,7 @@ import {
   setDemoPasswordHash,
 } from "../testing/seed-harness.js";
 import { requireTestDatabaseUrl } from "../testing/test-database.js";
+import { SeedStaleStateError } from "./errors.js";
 import { runSeed } from "./run-seed.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
@@ -56,10 +57,12 @@ beforeAll(async () => {
   side = createSideClient();
   await side.connect();
   await dropInjection();
+  await dropSkipUpdate();
 });
 
 afterAll(async () => {
   await dropInjection();
+  await dropSkipUpdate();
   await prisma.$disconnect();
   await side.end();
 });
@@ -70,6 +73,7 @@ beforeEach(async () => {
 
 afterEach(async () => {
   await dropInjection();
+  await dropSkipUpdate();
 });
 
 /** Pre-state that every seed write would change: the rollback has something to undo. */
@@ -104,6 +108,55 @@ async function expectRollback(): Promise<void> {
   // (3) every earlier write (hash update, session delete, fixtures) rolled back with it.
   expect(await demoSnapshot(side)).toEqual(before);
 }
+
+// A BEFORE UPDATE trigger that returns NULL makes PostgreSQL skip that row's update, so the seed's
+// `updateMany({ where: { id, formId } })` reports `count = 0`: the same observable result as a
+// row that no longer belongs to the expected form. Test-only, created inside each test.
+const SKIP_NAME = "formline_test_skip_update";
+
+async function dropSkipUpdate(): Promise<void> {
+  await side.query(`DROP TRIGGER IF EXISTS ${SKIP_NAME}_field ON "FormField"`);
+  await side.query(`DROP TRIGGER IF EXISTS ${SKIP_NAME}_submission ON "Submission"`);
+  await side.query(`DROP FUNCTION IF EXISTS ${SKIP_NAME}()`);
+}
+
+async function skipUpdatesOf(table: "FormField" | "Submission", seedKey: string): Promise<void> {
+  await dropSkipUpdate();
+  await side.query(
+    `CREATE FUNCTION ${SKIP_NAME}() RETURNS trigger LANGUAGE plpgsql AS $$ BEGIN RETURN NULL; END; $$`,
+  );
+  const suffix = table === "FormField" ? "field" : "submission";
+  await side.query(
+    `CREATE TRIGGER ${SKIP_NAME}_${suffix} BEFORE UPDATE ON "${table}"
+       FOR EACH ROW WHEN (OLD."seedKey" = '${seedKey}') EXECUTE FUNCTION ${SKIP_NAME}()`,
+  );
+}
+
+describe("formId-constrained restore writes", () => {
+  const cases = [
+    { table: "FormField", seedKey: "pf-rating", message: "Canonical field pf-rating changed after the integrity check" },
+    { table: "Submission", seedKey: "pf-sub-1", message: "Canonical submission pf-sub-1 changed after it was read" },
+  ] as const;
+
+  for (const { table, seedKey, message } of cases) {
+    it(`throws SeedStaleStateError and rolls back when the ${table} write matches no row`, async () => {
+      await runSeed(prisma);
+      const before = await demoSnapshot(side);
+      await skipUpdatesOf(table, seedKey);
+
+      const failure = await runSeed(prisma).then(
+        () => undefined,
+        (caught: unknown) => caught,
+      );
+
+      expect(failure).toBeInstanceOf(SeedStaleStateError);
+      const cause = (failure as SeedStaleStateError).cause;
+      expect(cause).toBeInstanceOf(SeedStaleStateError);
+      expect((cause as SeedStaleStateError).message).toBe(message);
+      expect(await demoSnapshot(side)).toEqual(before);
+    });
+  }
+});
 
 describe("seed rollback atomicity", () => {
   it("rolls everything back when the final submission write is an UPDATE (row exists)", async () => {
