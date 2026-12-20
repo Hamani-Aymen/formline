@@ -243,7 +243,7 @@ Pin exact versions. Do not use ranges. Do not install Prisma 8 release candidate
 - Recorded image digest after the owner pull: `sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214`
 - Milestone 1 `Dockerfile` pins `FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214`
 
-Direct dependencies are declared with exact versions in the `server/` and `client/` manifests. The `.npmrc` files set `save-exact=true` for future dependency saves and `engine-strict=true` for npm engine enforcement. Lockfiles pin the resolved trees. Both manifests declare `engines.node` `26.15.1`. The refusal on another Node (`EBADENGINE`, observed on 24.18.0) was verified in `server/`. `@angular/cli` and `@angular/build` are `22.3.2`, while the Angular framework packages are `22.3.4`.
+Direct dependencies are declared with exact versions in the `server/` and `client/` manifests. The `.npmrc` files set `save-exact=true` for future dependency saves and `engine-strict=true` for npm engine enforcement. Lockfiles pin the resolved trees. Both manifests declare `engines.node` `26.15.1`. The refusal on another Node (`EBADENGINE`, observed on 24.18.0) was verified in both `server/` and `client/`. `@angular/cli` and `@angular/build` are `22.3.2`, while the Angular framework packages are `22.3.4`.
 
 `server/package.json` overrides `effect` to `3.22.6` under `@prisma/config` only (GHSA-7589-6fvf-x4pw: `@prisma/config@7.10.1` pins `3.20.0`). Remove the override once the locked Prisma version no longer pins a vulnerable `effect`.
 
