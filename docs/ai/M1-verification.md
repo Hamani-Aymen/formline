@@ -127,7 +127,7 @@ npm audit
 - `npx prisma -v` must show `7.10.1` and `Loaded Prisma config from prisma7.config.ts`.
 - `prisma generate` needs `DATABASE_URL`; create `.env` first.
 - `migrate diff` exits `0` when the migrated database matches `schema.prisma`.
-- To reset test data: `$env:DATABASE_URL = "<formline_test url>"; npx prisma migrate reset --force; Remove-Item Env:DATABASE_URL`.
+- To reset test data, run `npm run test:reset` yourself. It applies the same guard as the tests (database `formline_test`, loopback host) and then runs `prisma migrate reset --force` against that database only. Prisma refuses `migrate reset` from an AI agent session without explicit owner consent, so the owner runs it.
 
 Client, working directory `client/`. The client `npm test` is a placeholder echo. Record it as N/A, never as PASS:
 
@@ -156,6 +156,25 @@ docker rm -f formline-m1
 Repeat the run with `-e PORT=10000 -p 127.0.0.1:10000:10000` and confirm `/api/health` and the Docker health status on that port. Read the container logs before the health response: "listening" alone is not a health result.
 
 `FormSlug` trigger and `CHECK` evidence comes from the `pg_catalog` assertions in `server/src/form-slug.test.ts`. Nothing in the repository executes `TRUNCATE`.
+
+One-time behavioural proof that `TRUNCATE` is rejected, owner-run, on the disposable `formline_test` database only. The transaction is rolled back. This is not a test and must never move into the test suite:
+
+```powershell
+'BEGIN; TRUNCATE "FormSlug" CASCADE; ROLLBACK;' | docker compose exec -T db psql -U formline -d formline_test
+```
+
+`CASCADE` pulls in every referencing table, so a foreign key cannot be what stops it. The proof counts only if the error text is `FormSlug rows cannot be deleted or truncated`. Any other error proves nothing.
+
+## Notes and known limits
+
+- The test guard checks the database name (`formline_test`) and a loopback host. It does not identify the server. Anything on `localhost` named `formline_test` is accepted.
+- `formline_test` is permanent-by-design for `FormSlug`. The canonical-slug test inserts `product-feedback-survey` and `beta-waitlist` there with `reserved = true`. Module 2 seed tests must expect those two rows to already exist.
+- Tests delete the users they create (their forms cascade). They never delete `FormSlug` rows. Use `npm run test:reset` to start from an empty schema.
+- `.npmrc` in `server/` and `client/` sets `save-exact=true` and `engine-strict=true`, so installs fail on any Node other than `26.15.1`.
+- The `{ "error": "NOT_FOUND" | "BAD_REQUEST" | "PAYLOAD_TOO_LARGE" | "INTERNAL_ERROR" }` bodies are placeholders. The API error envelope is decided in Module 3.
+- The `effect` override in `server/package.json` pins `effect` to `3.22.6` under `@prisma/config` only, because `@prisma/config@7.10.1` pins `3.20.0` (ReDoS advisory GHSA-7589-6fvf-x4pw). Remove it when the locked Prisma version no longer pins a vulnerable `effect`.
+- The runtime image contains a Prisma CLI by accident (optional peer of `@prisma/client`). It cannot run `migrate deploy` in the image as built: OpenSSL is missing and the non-root user cannot write engine files. Production migration delivery is a separate decision.
+
 ## Deferred to later milestones
 
 Milestone 1 has auth routes only. These checks wait until the matching endpoints exist:
