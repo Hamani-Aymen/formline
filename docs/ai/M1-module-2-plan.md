@@ -1,10 +1,14 @@
 # Milestone 1, Module 2 plan: Demo Data and Seed Lifecycle
 
-Status: **PLAN ONLY (revision 6).** No `src/` code, schema, migration, workflow, `SPEC.md`, or dependency change is authorized by this document. Implementation needs a separate owner approval that names this revision.
+Status: **PLAN ONLY (revision 7).** No `src/` code, schema, migration, workflow, `SPEC.md`, or dependency change is authorized by this document. Implementation needs a separate owner approval that names this revision.
 
 Branch: `feat/m1-module-2-seed-lifecycle`. Revision 1 is commit `b0694f3`, revision 2 is `e1df9bf`, revision 3 is `7891eb0`, revision 4 is `fac47b1`, revision 5 is `81eb02b`. Revisions 3 to 6 respond to the second to fifth rounds of two independent reviews (section 8). Revision 6 only adds one test and records dispositions.
 
-**Implementation gates still open:** owner decisions D3, D4, D7, D10, Q3 (section 5) and, because D10 extends a SPEC rule, an explicit owner authorization of the separate `SPEC.md` line 202 amendment recorded in section 5. Reviewer recommendations are not owner decisions; none of these is treated as approved until the owner says so.
+**Owner decisions recorded (2026-12-20):** D3 approved (fixture content). D4 approved ("technical, not product"). D7 approved. D10 approved. Q3 approved and applied to `M1-verification.md`. D11 decided: do **not** depend on a manual run; CI runs the fresh-database test (revision 7).
+
+**Gates still open:**
+1. ~~`SPEC.md` line 202 amendment~~ Authorized by the owner ("SPEC 202: apply", 2026-12-20) and applied (revision 7). Line 203 unchanged.
+2. The implementation approval that names this revision and its commit. The CI step in 4.7 changes `.github/workflows/ci.yml`, so that approval must include the workflow file for this slice.
 
 ## 1. Classification and documents
 
@@ -15,7 +19,7 @@ Branch: `feat/m1-module-2-seed-lifecycle`. Revision 1 is commit `b0694f3`, revis
 
 ## 2. Scope
 
-In scope: (1) shared password helper; (2) idempotent seed for the demo user, two canonical forms, fixed-id fields and ten canonical sample submissions; (3) seed tests on `formline_test`, including real PostgreSQL concurrency, lock and rollback tests, and one opt-in fresh-database test; (4) Module 2 rows of `M1-verification.md`; (5) tooling wiring in 4.2 (one `npm` script and one `tsconfig.json` include entry).
+In scope: (1) shared password helper; (2) idempotent seed for the demo user, two canonical forms, fixed-id fields and ten canonical sample submissions; (3) seed tests on `formline_test`, including real PostgreSQL concurrency, lock and rollback tests, and one opt-in fresh-database test; (4) Module 2 rows of `M1-verification.md`; (5) tooling wiring in 4.2 (one `npm` script and one `tsconfig.json` include entry); (6) one CI step in `.github/workflows/ci.yml` that runs the fresh-database test (4.7, owner decision D11).
 
 Out of scope: auth routes, login and register UI, cookies, blocklist and length policy, dummy unknown-email verify, ordinary form creation and slug suffix retry, any HTTP route, Docker or deploy-time seeding (Milestone 4).
 
@@ -269,7 +273,16 @@ Harness (all in test files):
 | Fixture consistency (rules at the end of 4.5) | Seed field keys |
 | Seed transaction isolation harness above | Seed isolation |
 
-**Fresh-database test (`seed-fresh-db.test.ts`, opt-in).** The permanent rows in `formline_test` mean a missing-slug scenario cannot be made by deleting anything. The test therefore only runs when `FORMLINE_FRESH_DB_TEST=1` is set in the environment (declared with `describe.skipIf`, so without the flag Vitest reports it as **skipped**, never as passed, and the executed-test counts in `M1-verification.md` are not inflated). When it runs, it first asserts **both** preconditions and otherwise fails with "run `npm run test:reset` first": the `FormSlug` table has zero rows, and no `User` with email `demo@formline.app` exists. It never deletes or truncates anything. It proves: two concurrent first-ever seeds both succeed (insert order is fixed, so no deadlock); both `FormSlug` rows exist with `reserved = true`; the stored ids satisfy **both** `substr(id::text, 15, 1) = '7'` (UUID version) **and** `substr(id::text, 20, 1) IN ('8','9','a','b')` (RFC 4122 variant); a further seed reuses the same ids and `reserved` values; repeated seeding never changes them. The default `npm test` skips it. Whether CI should also run it as an extra step before `Test server` (the CI database starts empty) is owner decision D11 (deferred: it changes the workflow file). **Deferring CI is not an exemption: the test must be run manually and its result recorded in `M1-verification.md` before Module 2 is accepted.**
+**Fresh-database test (`seed-fresh-db.test.ts`, opt-in).** The permanent rows in `formline_test` mean a missing-slug scenario cannot be made by deleting anything. The test therefore only runs when `FORMLINE_FRESH_DB_TEST=1` is set in the environment (declared with `describe.skipIf`, so without the flag Vitest reports it as **skipped**, never as passed, and the executed-test counts in `M1-verification.md` are not inflated). When it runs, it first asserts **both** preconditions and otherwise fails with "run `npm run test:reset` first": the `FormSlug` table has zero rows, and no `User` with email `demo@formline.app` exists. It never deletes or truncates anything. It proves: two concurrent first-ever seeds both succeed (insert order is fixed, so no deadlock); both `FormSlug` rows exist with `reserved = true`; the stored ids satisfy **both** `substr(id::text, 15, 1) = '7'` (UUID version) **and** `substr(id::text, 20, 1) IN ('8','9','a','b')` (RFC 4122 variant); a further seed reuses the same ids and `reserved` values; repeated seeding never changes them. The default `npm test` skips it.
+
+**CI runs it automatically (D11, owner decision 2026-12-20: do not depend on a manual run).** The CI job (`verify` in `.github/workflows/ci.yml`) creates a fresh disposable `formline_test` service container per run and applies migrations (`Apply migrations` step), so both preconditions hold there without any reset. The plan adds one step immediately before `Test server`, in the same job so the required `verify` check name does not change:
+
+- Name: `Seed test on a fresh database`. Working directory `server`. Environment `FORMLINE_FRESH_DB_TEST: "1"`; `TEST_DATABASE_URL` is already set at job level.
+- Command: `npx vitest run src/seed/seed-fresh-db.test.ts` with the JSON reporter writing a report file, followed by a short check in the same step that fails the step unless the report shows at least one passed test and **zero skipped or pending tests**. Without that check, a mistyped or dropped environment variable would make Vitest report the file as skipped and exit `0`, and CI would look green without proving anything. Exact scripting is decided at implementation.
+- The existing `Test server` step then runs `npm test` on the now-seeded database. That also proves, on every CI run, that the default suite passes after a first-ever seed (the "`npm test` after the fresh-database run" requirement).
+- No dependency, no new secret, no change to job permissions. This is the only workflow change in Module 2. No other CI step changes.
+
+Local reproduction stays available and optional (4.8). The acceptance evidence for the "Fresh database slug creation" row is the green CI run (run id recorded in `M1-verification.md`), not a hand-run.
 
 ### 4.8 Manual verification (for the owner after implementation)
 
@@ -282,7 +295,7 @@ npm test
 npm run build
 ```
 
-Essential. Then, required before Module 2 is accepted, the fresh-database proof:
+Essential. Then, optional, a local reproduction of the fresh-database proof that CI runs automatically (the acceptance evidence is the CI run, section 4.7):
 
 ```powershell
 npm run test:reset
@@ -311,10 +324,10 @@ Nothing is executed during this planning stage.
 | D4 | Helper design: strict `verifyPassword` plus pure `isLockedFormatHash`; the seed never catches argon2 errors (4.1) | Approve. This replaces revision 2's narrow `TypeError` catch, which the matrix showed was unsafe |
 | D7 | Canonical form owned by a non-demo user, or a fixed field id on the wrong form: fail loudly, never repair | Approve |
 | D10 | A stored demo hash that verifies the password but is not Argon2id with the locked parameters is **replaced**, with sessions deleted. `SPEC.md` line 202 reads "If the stored hash already verifies, leave the hash unchanged." Read literally, that would keep it | Approve replacement (matches the Argon2id and locked-parameter requirement at line 288). It extends line 202, so it needs your explicit OK **and** your separate authorization of the SPEC amendment below |
-| D11 | Optional CI step that runs the fresh-database test on the empty CI database (workflow change) | Defer. The manual run and its recorded result are still required before acceptance |
+| D11 | CI step that runs the fresh-database test on the empty CI database (workflow change) | **Decided by the owner: yes, automate it in CI** (no reliance on a manual run). See 4.7 |
 | Q3 | Carry-forward bullet "Module 2, slug retry" in `M1-verification.md`. Proposed wording: "Milestone 2, ordinary form-create route: reserved-slug rejection and suffix retry on the `FormSlug.slug` unique conflict only. A reserved-slug `CHECK` violation (`23514`) is not a concurrency retry." | Approve. Not edited until you confirm |
 
-**Proposed `SPEC.md` line 202 amendment for D10 (recorded only; `SPEC.md` is not edited until the owner explicitly authorizes this separate documentation change).**
+**`SPEC.md` line 202 amendment for D10 (authorized by the owner on 2026-12-20 and applied in revision 7; text below is what was applied).**
 
 Current text (verified):
 
@@ -347,6 +360,15 @@ Reading: PostgreSQL [explicit locking](https://www.postgresql.org/docs/16/explic
 Plain language: the seed makes sure the two reserved slug rows exist, then locks them, then the demo user, then the canonical forms, always in that order, so two seeds started together queue instead of colliding. Passwords are hashed before the transaction opens. The seed decides whether the stored demo hash is acceptable by checking its shape first (it must be Argon2id with our exact parameters), then whether it verifies. Anything else is replaced, and the demo user's sessions are deleted in the same transaction. If the demo user changes between the early check and the locked check, the seed starts over, at most three times. Rejected: catching argon2 errors to detect corruption (messages and types are not uniform), `needsRehash` (returned `false` for `argon2i` and `argon2d` hashes with the locked numeric parameters), a loose Base64 pattern (let 1-character salt and digest values through to a throwing `verify`), upserting slug rows, catching a unique violation and continuing, hashing inside the transaction, and a failure hook in production code.
 
 ## 8. Review dispositions
+
+### Revision 7 (owner decisions)
+
+| Item | Disposition |
+| ---- | ----------- |
+| D3, D4, D7, D10 approved by the owner | Recorded in the header. D4 was approved as a technical decision |
+| Q3 approved | Applied to `M1-verification.md` with the approved wording plus the adapter facts |
+| D11: no dependence on a manual run | Plan changed from "deferred, manual run required" to an automated CI step with a skipped-test guard (4.7). `M1-verification.md` row updated. The workflow edit is part of the Module 2 slice and must be named in the implementation approval |
+| `SPEC.md` line 202 amendment | **Applied** after the owner's explicit "SPEC 202: apply" (2026-12-20). Text exactly as proposed in section 5 |
 
 ### Revision 6 (fifth review round)
 
