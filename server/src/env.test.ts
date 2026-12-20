@@ -28,6 +28,9 @@ describe("readEnv", () => {
     expect(readEnv({ DATABASE_URL, PORT: "10000" }).PORT).toBe(10000);
     expect(() => readEnv({ DATABASE_URL, PORT: "0" })).toThrow();
     expect(() => readEnv({ DATABASE_URL, PORT: "abc" })).toThrow();
+    expect(readEnv({ DATABASE_URL, PORT: "65535" }).PORT).toBe(65535);
+    expect(() => readEnv({ DATABASE_URL, PORT: "65536" })).toThrow();
+    expect(() => readEnv({ DATABASE_URL, PORT: "-1" })).toThrow();
   });
 
   it("requires DATABASE_URL and a valid CLIENT_ORIGIN and NODE_ENV", () => {
@@ -50,7 +53,8 @@ describe("trustProxySetting", () => {
   });
 
   it("rejects everything else", () => {
-    for (const value of ["", "true", "-1", "1.5", "abc", " 1"]) {
+    const beyondSafeInteger = "9".repeat(400);
+    for (const value of ["", "true", "-1", "1.5", "abc", " 1", "01", "9007199254740993", beyondSafeInteger]) {
       expect(() => trustProxySetting(value), `value ${JSON.stringify(value)}`).toThrow(
         "TRUST_PROXY_HOPS must be false or a positive integer",
       );
