@@ -170,19 +170,22 @@ One-time behavioural proof that `TRUNCATE` is rejected, owner-run, on the dispos
 - The test guard checks the database name (`formline_test`) and a loopback host. It does not identify the server. Anything on `localhost` named `formline_test` is accepted.
 - `formline_test` is permanent-by-design for `FormSlug`. The canonical-slug test inserts `product-feedback-survey` and `beta-waitlist` there with `reserved = true`. Module 2 seed tests must expect those two rows to already exist.
 - Tests delete the users they create (their forms cascade). They never delete `FormSlug` rows. Use `npm run test:reset` to start from an empty schema.
-- `.npmrc` in `server/` and `client/` sets `save-exact=true` and `engine-strict=true`, so installs fail on any Node other than `26.15.1`.
+- `.npmrc` in `server/` and `client/` sets `save-exact=true` (future saves are exact) and `engine-strict=true` (npm rejects installs whose `engines` do not match the running Node). Both `package.json` files declare `"engines": { "node": "26.15.1" }`, and all current direct dependencies are exact versions. The refusal was observed in `server/` only: `npm ci --dry-run` on Node 24.18.0 failed with `EBADENGINE`. The same refusal in `client/` has not been run.
+- Both `npm ci` runs print `npm warn install-scripts … not yet covered by allowScripts`. In `server/` the packages named are `@prisma/engines`, `argon2`, `esbuild` and `prisma`. In `client/` they are `@parcel/watcher`, `esbuild`, `lmdb` and `msgpackr-extract`. Nothing is blocked today. If a later npm blocks unapproved install scripts by default, the `argon2` native binary and the Prisma engines would not be built, and password hashing would fail. Known risk. No dependency changed.
 - The `{ "error": "NOT_FOUND" | "BAD_REQUEST" | "PAYLOAD_TOO_LARGE" | "INTERNAL_ERROR" }` bodies are placeholders. The API error envelope is decided in Module 3.
 - The `effect` override in `server/package.json` pins `effect` to `3.22.6` under `@prisma/config` only, because `@prisma/config@7.10.1` pins `3.20.0` (ReDoS advisory GHSA-7589-6fvf-x4pw). Remove it when the locked Prisma version no longer pins a vulnerable `effect`.
 - The health timeout bounds the HTTP response (4 s), not the database operation. `Promise.race` does not cancel the losing query, so a hung database can keep a pooled connection busy after the `503`. Repeated probes against a hung database could exhaust the pool. Accepted for Module 1.
-- The runtime image contains a Prisma CLI by accident (optional peer of `@prisma/client`). It cannot run `migrate deploy` in the image as built: OpenSSL is missing and the non-root user cannot write engine files. Production migration delivery is a separate decision.
+- The runtime image contains a Prisma CLI by accident (optional peer of `@prisma/client`). `prisma migrate status` was observed failing in the image as built: OpenSSL is missing and the non-root user cannot write engine files. `migrate deploy` itself was not run there. The image is not a validated migration runner. Production migration delivery is a separate decision.
 
 ## Carry-forward to later modules
 
 Facts and obligations found in Module 1 that Modules 2 and 3 inherit. They authorize nothing by themselves.
 
-- **Module 2, slug retry:** the retry on a taken slug must handle `23514` (reserved-slug `CHECK`) as well as `23505` (unique violation).
+- **Module 2, slug retry:** retry only for the specific `FormSlug` slug-uniqueness constraint (`23505`) and the reserved-slug `CHECK` (`23514`). Match the SQLSTATE and the constraint name. Do not retry on every `23505` or `23514`, because neither code identifies which constraint failed.
 - **Module 2, seed tests:** `formline_test` already contains the two canonical slugs (`product-feedback-survey`, `beta-waitlist`) after the Module 1 tests. Seed tests must expect them.
-- **Module 2, indexes:** likely needs a migration adding indexes on `Session(userId)`, `Form(userId)` and `Submission(formId)`. The Module 1 migration does not create them.
+- **Later modules, indexes:** review query patterns and existing indexes for `Session(userId)`, `Form(userId)` and `Submission(formId)`. PostgreSQL does not automatically index referencing foreign-key columns, and the Module 1 migration does not create these. Add indexes where the expected queries or measured plans justify them.
+- **Before Module 3, local development:** decide how local cookie-auth development works. The Compose stack is production-like (`NODE_ENV=production`, no CORS), so it cannot serve browser development against the Angular dev server.
+- **Before Module 2 or any deploy, migrations:** decide production migration delivery. The runtime image is not a validated migration runner (see the notes above).
 - **Module 3, email:** trim and lowercase email on register and on login (`SPEC.md` stores it trimmed and lowercased).
 - **Module 3, demo password:** test that replacing the demo password hash invalidates an existing demo cookie (see the Module 2 "Demo session revoke" row).
 - **Module 3, error envelope:** decide the API error envelope before building auth routes. Current bodies are placeholders.
