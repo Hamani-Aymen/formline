@@ -92,6 +92,27 @@ jobs:
         working-directory: client
         run: npm run lint
 
+      # The database is freshly migrated and empty here, so the first-ever seed can be observed.
+      # The report guard makes a skipped, mistyped or dropped test fail the step: without it, an
+      # unset FORMLINE_FRESH_DB_TEST would make Vitest report the file as skipped and exit 0.
+      - name: Seed test on a fresh database
+        working-directory: server
+        env:
+          FORMLINE_FRESH_DB_TEST: "1"
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/fresh-db-report.json"
+          npx vitest run src/seed/seed-fresh-db.test.ts --reporter=json --outputFile="$report"
+          node -e '
+            const report = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            const { numPassedTests, numFailedTests, numPendingTests, numTodoTests } = report;
+            console.log(JSON.stringify({ numPassedTests, numFailedTests, numPendingTests, numTodoTests }));
+            if (!(numPassedTests >= 1) || (numFailedTests ?? 0) !== 0 || (numPendingTests ?? 0) !== 0 || (numTodoTests ?? 0) !== 0) {
+              console.error("Fresh-database seed test did not run to a clean pass (skipped, pending, todo or failed tests found).");
+              process.exit(1);
+            }
+          ' "$report"
+
       - name: Test server
         working-directory: server
         run: npm test
