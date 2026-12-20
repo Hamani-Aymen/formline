@@ -2,16 +2,13 @@ import request from "supertest";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { createApp } from "./app.js";
 import { createPrismaClient } from "./db.js";
-import { readEnv } from "./env.js";
+import { readTestEnv } from "./testing/test-database.js";
 
-const env = readEnv({
-  ...process.env,
-  NODE_ENV: "test",
-});
+const env = readTestEnv();
 const prisma = createPrismaClient(env.DATABASE_URL);
 const app = createApp(prisma, env);
 
-describe("GET /api/health", () => {
+describe("GET /api/health against the test database", () => {
   beforeAll(async () => {
     await prisma.$connect();
   });
