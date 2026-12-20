@@ -77,4 +77,4 @@ This repository is public.
 
 ## Current authorization
 
-Work lands through feature branches and pull requests into `develop`, then `main`. Milestone 1 implementation stays blocked until the owner separately approves it.
+Work lands through feature branches and pull requests into `develop`, then `main`. Milestone 1 module 1 is owner-authorized. Modules 2 and 3 each need separate owner approval.
