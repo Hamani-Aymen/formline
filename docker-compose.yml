@@ -1,0 +1,40 @@
+# Fixed project name so the network is always `formline_default`, whatever the clone directory is called.
+name: formline
+
+# Production-like local stack: the app runs as NODE_ENV=production (same-origin, no CORS).
+# Browser development against the Angular dev server uses `npm run dev` on the host with `.env`.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: formline
+      POSTGRES_PASSWORD: formline
+      POSTGRES_DB: formline
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - formline_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U formline -d formline"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: postgresql://formline:formline@db:5432/formline
+      NODE_ENV: production
+      PORT: "3000"
+      CLIENT_ORIGIN: http://localhost:4200
+      TRUST_PROXY_HOPS: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  formline_pgdata:

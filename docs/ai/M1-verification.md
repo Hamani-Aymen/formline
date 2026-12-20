@@ -1,6 +1,6 @@
 # Milestone 1 verification
 
-Status: not run. Actual result and PASS/FAIL stay empty until the owner executes each check.
+Status: Module 1 local rows filled from runs on 2026-12-20 (Node 26.15.1). Agent runs and owner runs are named in each Evidence cell. The two CI rows were filled from the first GitHub Actions run on PR #2 (green, head `a634eac`). Module 2 and 3 rows stay empty until those modules run.
 
 Milestone 1 scope: foundation, auth, seed, CI, login/register, demo credential prefill, dashboard shell. Public form filling is out of scope.
 
@@ -14,20 +14,21 @@ Each module is reviewed on its own. Milestone 1 then gets one final review of th
 
 | Check                                    | Module | Expected result                                                                                                                                                | Actual result | Evidence | PASS/FAIL |
 | ---------------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | -------- | --------- |
-| Health                                   | 1      | `GET /api/health` reports process readiness and DB connectivity                                                                                                |               |          |           |
-| Prisma config                            | 1      | `npx prisma generate` loads `server/prisma7.config.ts`                                                                                                         |               |          |           |
-| Argon2 install                           | 1      | `argon2@0.45.3` installs and hashes on Node 26.15.1 locally and in Docker                                                                                      |               |          |           |
-| Docker runtime                           | 1      | Image runs as non-root, generates the Prisma client during build, and `HEALTHCHECK` hits `GET /api/health`                                                     |               |          |           |
-| Generated client ignore                  | 1      | `server/generated/` is ignored by git                                                                                                                          |               |          |           |
-| Slug namespace                           | 1      | Inserting a duplicate `FormSlug.slug` fails at the database                                                                                                    |               |          |           |
-| Form slug link                           | 1      | Inserting a `Form` without `formSlugId` fails; each form points at exactly one `FormSlug`; `FormSlug` has no `formId`                                          |               |          |           |
-| FormSlug never deleted                   | 1      | Deleting a `Form` leaves its `FormSlug` row; deleting a referenced or unlinked `FormSlug` fails; `TRUNCATE` on `FormSlug` fails                                |               |          |           |
-| FormSlug reserved check                  | 1      | Canonical slugs with `reserved = false` fail; any other slug with `reserved = true` fails                                                                      |               |          |           |
-| FormSlug immutable                       | 1      | Updating `FormSlug.slug` or `FormSlug.reserved` to a different value fails; an upsert that writes the same values succeeds                                     |               |          |           |
-| FormSlug migration                       | 1      | Hand-written migration applies on empty PostgreSQL 16; `FormSlug` reject triggers and the reserved-slug `CHECK` exist afterwards                               |               |          |           |
-| CI database                              | 1      | API tests use one disposable PostgreSQL 16 database per CI run, unique test data, and never `TRUNCATE`                                                         |               |          |           |
-| CI extras                                | 1      | CI runs `npm audit` and gitleaks; Dependabot config and PR template exist                                                                                      |               |          |           |
-| Typecheck, lint, test, build             | 1      | All four commands succeed for the module 1 scaffold                                                                                                            |               |          |           |
+| Health | 1 | `GET /api/health` reports process readiness and DB connectivity: `200` when the database answers, `503` `{"status":"error","database":"down"}` within 5 s when it does not (the health query is bounded at 4 s and the database connection timeout is 5 s) | `200` `{"status":"ok","database":"up"}` with the DB up (Compose on `3000`, container on `PORT=10000`). DB container stopped: `503` `{"status":"error","database":"down"}` in 3.9 to 4.1 s over three tries, and `200` again after the DB restarted. Unroutable DB host (`10.255.255.1`): `503` in 4.0 to 4.1 s over three tries. An earlier 5.1 s measurement predates the 4 s health bound and no longer applies | Agent Docker and Compose runs, 2026-12-20 (failure timings re-measured on the final image). `server/src/app.test.ts` (503, 4 s timeout, late rejection) in `npm test`: 6 files, 50 tests passed | PASS |
+| Prisma config                            | 1      | `npx prisma generate` loads `server/prisma7.config.ts`                                                                                                         | `prisma generate` printed `Loaded Prisma config from prisma7.config.ts.` and generated the client to `.\generated\prisma` | Owner `npm test` run, 2026-12-20 (`prisma generate && vitest run`) | PASS |
+| Argon2 install                           | 1      | `argon2@0.45.3` installs and hashes on Node 26.15.1 locally and in Docker                                                                                      | Local: `argon2.test.ts` passed. Image: `$argon2id$v=19$m=19456,t=2,p=1$d true` from the documented one-liner. The image loads the `prebuilds/` binary, not a compiled one | Owner `npm test` run; agent Docker run, 2026-12-20 | PASS |
+| Docker runtime | 1 | Image runs as non-root, generates the Prisma client during build, and `HEALTHCHECK` hits `GET /api/health` on the container `PORT` (checked on `3000` and on a non-default `PORT`) | `uid=1000(node)`. Build runs `npx prisma generate && npm run build`. Docker health `healthy` on `3000` and on `PORT=10000` (`/api/health` ok on both). `docker stop` 1.1 s, exit 0 | Agent final Compose and `docker run` sequence, 2026-12-20. Logs showed `Formline server listening on 3000` before the health call | PASS |
+| Generated client ignore                  | 1      | `server/generated/` is ignored by git                                                                                                                          | `git status --ignored` lists `!! server/generated/`; `git ls-files server/generated` returns 0 files | Agent run, 2026-12-20 | PASS |
+| Slug namespace                           | 1      | Inserting a duplicate `FormSlug.slug` fails at the database                                                                                                    | Duplicate `FormSlug.slug` insert fails with a unique violation (`23505`) | `server/src/form-slug.test.ts`: 18 tests passed in the owner `npm test` run on a freshly reset `formline_test` | PASS |
+| Form slug link                           | 1      | Inserting a `Form` without `formSlugId` fails; each form points at exactly one `FormSlug`; `FormSlug` has no `formId`                                          | `FormSlug` has no `formId` column. A `Form` without `formSlugId` fails (not-null). A `Form` pointing at a nonexistent slug fails (foreign key). Two forms on the same slug fail (unique) | `server/src/form-slug.test.ts` ("Form to FormSlug link" group), owner run, 2026-12-20 | PASS |
+| FormSlug never deleted | 1 | Deleting a `Form` or its owner `User` leaves the `FormSlug` row; deleting a referenced or unlinked `FormSlug` is rejected by the delete trigger. The applied database has an enabled statement-level `BEFORE TRUNCATE` trigger on `public."FormSlug"` backed by the rejecting function, verified by `pg_catalog` inspection. Tests and checks never execute `TRUNCATE` | Deleting a form or its owner leaves the slug row. Deleting a slug is rejected. Catalog shows the enabled `BEFORE TRUNCATE` trigger `form_slug_no_truncate`. Owner-run `BEGIN; TRUNCATE "FormSlug" CASCADE; ROLLBACK;` raised `FormSlug rows cannot be deleted or truncated` from `formline_forbid_form_slug_removal()` | `server/src/form-slug.test.ts` (owner run); owner `psql` output, 2026-12-20. The tests never execute `TRUNCATE` | PASS |
+| FormSlug reserved check                  | 1      | Canonical slugs with `reserved = false` fail; any other slug with `reserved = true` fails                                                                      | Canonical slugs with `reserved = false` and other slugs with `reserved = true` are rejected (check violation) | `server/src/form-slug.test.ts`, owner run, 2026-12-20 | PASS |
+| FormSlug immutable                       | 1      | Updating `FormSlug.slug` or `FormSlug.reserved` to a different value fails; an upsert that writes the same values succeeds                                     | Changing `slug` or `reserved` is rejected by the update trigger; an upsert writing the same values succeeds | `server/src/form-slug.test.ts`, owner run, 2026-12-20 | PASS |
+| FormSlug migration | 1 | Hand-written migration applies on empty PostgreSQL 16 with no drift against `schema.prisma`; the three `FormSlug` triggers (table, timing, event, enabled state) and the validated reserved-slug `CHECK` exist afterwards | `20261219120000_init` applied on empty PostgreSQL 16 databases (agent `migrate deploy`; owner `npm run test:reset`: `Database reset successful`). `prisma migrate diff` reported no difference. Catalog assertions found the three triggers (enabled) and the validated `CHECK` | Agent runs, 2026-12-20. Owner `test:reset` output. `server/src/form-slug.test.ts` catalog assertions | PASS |
+| CI database | 1 | API tests use one disposable PostgreSQL 16 database per CI run named `formline_test`, unique test data, and never `TRUNCATE` | GitHub Actions run on PR #2 (`pull_request`, head `a634eac`): the PostgreSQL 16 service container initialised (`Initialize containers`, 17 s), then `Generate Prisma client`, `Apply migrations` and `Test server` succeeded (`Test server` 3 s). Locally the same suite passes 50/50 against `formline_test` | Run `50612262661`, job `verify`, conclusion `success`, 1m47s. Read by the agent with `gh run view`; the owner saw `All checks were successful` in `gh pr checks --watch`. The workflow does not run `TRUNCATE` | PASS |
+| Test database guard | 1 | Tests and `npm run test:reset` refuse to run unless `TEST_DATABASE_URL` is a `postgresql:` or `postgres:` URL, its host is loopback (`localhost`, `127.0.0.1`, `[::1]`), and it names a database called `formline_test`. There is no bypass flag, and refusal messages never echo the URL. The development database is never written by tests | `test-database.test.ts`: 9 tests passed (scheme, loopback host, name, no URL echo). `npm run test:reset` against `formline` was refused before Prisma ran. Against `formline_test` it reset successfully | Owner `npm test` and `npm run test:reset`; agent refusal run, 2026-12-20 | PASS |
+| CI extras                                | 1      | CI runs `npm audit` and gitleaks; Dependabot config and PR template exist                                                                                      | GitHub Actions run on PR #2: `Gitleaks` (action) succeeded in 2 s, `Audit server` and `Audit client` succeeded, and `Build Docker image` succeeded in 50 s. Locally: `npm audit` 0 vulnerabilities in both packages, Gitleaks 8.30.1 CLI scanned 110 commits and the HEAD tree (67 files) with no leaks. `.github/dependabot.yml` and `.github/pull_request_template.md` exist | Run `50612262661` step list (read with `gh run view`, 2026-12-20); agent local runs the same day | PASS |
+| Typecheck, lint, test, build             | 1      | All four commands succeed for the module 1 scaffold                                                                                                            | Server: lint, typecheck, build, and `npm test` (6 files, 50 tests) all exit 0. Client: lint, typecheck and build exit 0. Client `npm test` is only `console.log('Module 1 client has no unit tests')`, so it is N/A | Fresh `npm ci` then all commands on Node 26.15.1, agent run, 2026-12-20; owner `npm test` run | PASS (client test N/A) |
 | Shared password helper                   | 2      | Module 2 writes one helper for NFC, Argon2id hashing, and password verification; seed uses it for the demo password                                            |               |          |           |
 | Demo session revoke                      | 2      | If reseed replaces the demo password hash, existing demo sessions are deleted in the same seed transaction as the hash update                                  |               |          |           |
 | Seed                                     | 2      | After extra demo forms, extra submissions, and a non-demo user exist, reseed restores canonical fixtures, preserves extras, and leaves other users unchanged   |               |          |           |
@@ -81,11 +82,11 @@ Each module is reviewed on its own. Milestone 1 then gets one final review of th
 
 ## Owner commands
 
-Do not treat these as already run. Working directories are noted per command.
+Do not treat these as already run. Use Node `26.15.1` (`node -v` must print `v26.15.1`). Tests write permanent `FormSlug` rows, so they only run against a database named `formline_test`. Reset that database with `npm run test:reset` (in `server/`) when it accumulates test data.
 
-Confirm published pins:
+Confirm published pins (any directory):
 
-```bash
+```powershell
 npm view @prisma/client@7.10.1 version
 npm view prisma@7.10.1 version
 npm view @prisma/adapter-pg@7.10.1 version
@@ -95,12 +96,102 @@ npm view @angular/core@22.3.4 version
 npm view argon2@0.45.3 version
 npm view pg@8.23.1 version
 npm view dotenv@18.0.10 version
-npm view prisma dist-tags
-npm view express dist-tags
 docker pull node:26.15.1-bookworm-slim
 ```
 
-Milestone 1 commands will be added here when the scaffold exists. Until then, typecheck, lint, test, and build cannot run.
+One-time setup, repository root. `.env` is gitignored; Prisma and the server read the repository-root `.env` only:
+
+```powershell
+Copy-Item .env.example .env
+docker compose up -d db
+docker compose exec -T db psql -U formline -d formline -c "CREATE DATABASE formline_test"
+```
+
+Server, working directory `server/`:
+
+```powershell
+npm ci
+npx prisma -v
+npx prisma generate
+npx prisma migrate deploy
+$env:DATABASE_URL = "postgresql://formline:formline@localhost:5432/formline_test"; npx prisma migrate deploy; Remove-Item Env:DATABASE_URL
+npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npm ls prisma @prisma/client @prisma/adapter-pg pg argon2
+npm audit
+```
+
+- `npx prisma -v` must show `7.10.1` and `Loaded Prisma config from prisma7.config.ts`.
+- `prisma generate` needs `DATABASE_URL`; create `.env` first.
+- `migrate diff` exits `0` when the migrated database matches `schema.prisma`.
+- To reset test data, run `npm run test:reset` yourself. It applies the same guard as the tests (database `formline_test`, loopback host) and then runs `prisma migrate reset --force` against that database only. Prisma refuses `migrate reset` from an AI agent session without explicit owner consent, so the owner runs it.
+
+Client, working directory `client/`. The client `npm test` is a placeholder echo. Record it as N/A, never as PASS:
+
+```powershell
+npm ci
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npm audit
+```
+
+Docker, repository root, with `docker compose up -d db` running:
+
+```powershell
+docker build -t formline-m1 .
+docker run -d --name formline-m1 --network formline_default -e DATABASE_URL=postgresql://formline:formline@db:5432/formline -p 127.0.0.1:3000:3000 formline-m1
+docker logs formline-m1
+curl.exe -i http://127.0.0.1:3000/api/health
+docker inspect --format '{{.State.Health.Status}}' formline-m1
+docker exec formline-m1 id
+docker exec formline-m1 node -e "import('argon2').then(async (a)=>{const h=await a.hash('image-check',{type:a.argon2id,memoryCost:19456,timeCost:2,parallelism:1});console.log(h.slice(0,32), await a.verify(h,'image-check'))})"
+docker rm -f formline-m1
+```
+
+Repeat the run with `-e PORT=10000 -p 127.0.0.1:10000:10000` and confirm `/api/health` and the Docker health status on that port. Read the container logs before the health response: "listening" alone is not a health result.
+
+`FormSlug` trigger and `CHECK` evidence comes from the `pg_catalog` assertions in `server/src/form-slug.test.ts`. Nothing in the repository executes `TRUNCATE`.
+
+One-time behavioural proof that `TRUNCATE` is rejected, owner-run, on the disposable `formline_test` database only. The transaction is rolled back. This is not a test and must never move into the test suite:
+
+```powershell
+'BEGIN; TRUNCATE "FormSlug" CASCADE; ROLLBACK;' | docker compose exec -T db psql -U formline -d formline_test
+```
+
+`CASCADE` pulls in every referencing table, so a foreign key cannot be what stops it. The proof counts only if the error text is `FormSlug rows cannot be deleted or truncated`. Any other error proves nothing.
+
+## Notes and known limits
+
+- The test guard checks the database name (`formline_test`) and a loopback host. It does not identify the server. Anything on `localhost` named `formline_test` is accepted.
+- `formline_test` is permanent-by-design for `FormSlug`. The canonical-slug test inserts `product-feedback-survey` and `beta-waitlist` there with `reserved = true`. Module 2 seed tests must expect those two rows to already exist.
+- Tests delete the users they create (their forms cascade). They never delete `FormSlug` rows. Use `npm run test:reset` to start from an empty schema.
+- `.npmrc` in `server/` and `client/` sets `save-exact=true` (future saves are exact) and `engine-strict=true` (npm rejects installs whose `engines` do not match the running Node). Both `package.json` files declare `"engines": { "node": "26.15.1" }`, and all current direct dependencies are exact versions. The refusal was observed in both packages: `npm ci --dry-run` on Node 24.18.0 failed with `EBADENGINE` (required `26.15.1`, actual `v24.18.0`) in `server/` and in `client/`.
+- Both `npm ci` runs (npm `11.21.3`) print `npm warn install-scripts … not yet covered by allowScripts`. In `server/` the packages named are `@prisma/engines`, `argon2`, `esbuild` and `prisma`. In `client/` they are `@parcel/watcher`, `esbuild`, `lmdb` and `msgpackr-extract`. Under npm 11 this is advisory and the scripts still run. npm 12 blocks unapproved dependency install scripts by default (a skipped script still lets the install succeed). Before moving to npm 12 or a Node build that bundles it, review which scripts are necessary, approve only those in `allowScripts` (`npm install-scripts approve <pkg>`), and rerun clean installs and builds. Do not approve every package blindly. No dependency changed in Module 1.
+  - Observed for `server/` only: `npm ci --ignore-scripts` in a temporary copy still installed, `argon2` hashed and verified with the project parameters (`argon2` ships `prebuilds/` for `linux-x64`, `win32-x64` and others, and its declared install script is `node-gyp-build`), `prisma -v` printed `7.10.1`, and `esbuild` loaded. `prisma generate`, the test suite and the `client/` install were not run in that mode, so this is not a proof that an npm 12 install works end to end.
+  - The image has no `build/Release` for `argon2`, only `prebuilds/`, and the runtime stage has no `gcc`, `make` or `python3`. Whether the unpinned `python3 make g++` in the build stage of the `Dockerfile` is still needed was not tested.
+- The `{ "error": "NOT_FOUND" | "BAD_REQUEST" | "PAYLOAD_TOO_LARGE" | "INTERNAL_ERROR" }` bodies are placeholders. The API error envelope is decided in Module 3.
+- The `effect` override in `server/package.json` pins `effect` to `3.22.6` under `@prisma/config` only, because `@prisma/config@7.10.1` pins `3.20.0` (ReDoS advisory GHSA-7589-6fvf-x4pw). Remove it when the locked Prisma version no longer pins a vulnerable `effect`.
+- The health timeout bounds the HTTP response (4 s), not the database operation. `Promise.race` does not cancel the losing query, so a hung database can keep a pooled connection busy after the `503`. Repeated probes against a hung database could exhaust the pool. Accepted for Module 1.
+- The runtime image contains a Prisma CLI by accident (optional peer of `@prisma/client`). `prisma migrate status` was observed failing in the image as built: OpenSSL is missing and the non-root user cannot write engine files. `migrate deploy` itself was not run there. The image is not a validated migration runner. Production migration delivery is a separate decision.
+
+## Carry-forward to later modules
+
+Facts and obligations found in Module 1 that Modules 2 and 3 inherit. They authorize nothing by themselves.
+
+- **Module 2, slug retry:** retry only for the specific `FormSlug` slug-uniqueness constraint (`23505`) and the reserved-slug `CHECK` (`23514`). Identify the constraint from the error metadata that the pinned Prisma and `@prisma/adapter-pg` actually expose (use the SQLSTATE and the constraint name where available, and check what Prisma surfaces, for example `P2002`, before assuming a raw PostgreSQL error). Do not retry on every unique or check violation, because neither `23505` nor `23514` says which constraint failed.
+- **Module 2, seed tests:** `formline_test` already contains the two canonical slugs (`product-feedback-survey`, `beta-waitlist`) after the Module 1 tests. Seed tests must expect them.
+- **Later modules, indexes:** review query patterns and existing indexes for `Session(userId)`, `Form(userId)` and `Submission(formId)`. PostgreSQL does not automatically index referencing foreign-key columns, and the Module 1 migration does not create these. Add indexes where the expected queries or measured plans justify them.
+- **Before Module 3, local development:** decide how browser requests from the Angular dev server reach the API for cookie-auth development. The Compose API is production-like (`NODE_ENV=production`) and does not enable CORS, so direct cross-origin requests from `localhost:4200` are unsupported. An Angular dev-server `/api` proxy or a separate local non-production API configuration are possible approaches.
+- **Before the first deployment that needs database migrations:** decide production migration delivery. The runtime image is not a validated migration runner (see the notes above). This is a deployment gate, not a gate on Module 2 development.
+- **Module 3, email:** trim and lowercase email on register and on login (`SPEC.md` stores it trimmed and lowercased).
+- **Module 3, demo password:** test that replacing the demo password hash invalidates an existing demo cookie (see the Module 2 "Demo session revoke" row).
+- **Module 3, error envelope:** decide the API error envelope before building auth routes. Current bodies are placeholders.
+- **Ruleset record (done in the Module 1 PR):** `.github/rulesets/protect-main-and-develop.json` now matches the live ruleset (`required_reviewers: []` and `require_extra_approval_for_unattributed_changes: true` were live-only) and adds a `required_status_checks` rule for `verify` (GitHub Actions app id `15368`, `strict_required_status_checks_policy: false`). The JSON is a record. The live ruleset (id `29976577`) requires `verify` only after the owner applies the JSON in GitHub. Until then merges are not blocked on a red `verify`.
 
 ## Deferred to later milestones
 

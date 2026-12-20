@@ -1,0 +1,97 @@
+generator client {
+  provider            = "prisma-client"
+  output              = "../generated/prisma"
+  moduleFormat        = "esm"
+  importFileExtension = "js"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum FormStatus {
+  DRAFT
+  PUBLISHED
+}
+
+enum FieldType {
+  SHORT_TEXT
+  LONG_TEXT
+  EMAIL
+  NUMBER
+  MULTIPLE_CHOICE
+  CHECKBOXES
+  DROPDOWN
+  RATING
+  HEADING
+}
+
+model User {
+  id           String    @id @default(uuid(7)) @db.Uuid
+  email        String    @unique
+  name         String
+  passwordHash String
+  createdAt    DateTime  @default(now())
+  sessions     Session[]
+  forms        Form[]
+}
+
+model Session {
+  id         String   @id @default(uuid(7)) @db.Uuid
+  userId     String   @db.Uuid
+  tokenHash  String   @unique
+  createdAt  DateTime @default(now())
+  lastSeenAt DateTime
+  expiresAt  DateTime
+  user       User     @relation(fields: [userId], references: [id], onDelete: Cascade)
+}
+
+model FormSlug {
+  id       String  @id @default(uuid(7)) @db.Uuid
+  slug     String  @unique
+  reserved Boolean
+  form     Form?
+}
+
+model Form {
+  id              String       @id @default(uuid(7)) @db.Uuid
+  userId          String       @db.Uuid
+  formSlugId      String       @unique @db.Uuid
+  title           String
+  description     String?
+  status          FormStatus
+  thankYouMessage String
+  createdAt       DateTime     @default(now())
+  updatedAt       DateTime     @updatedAt
+  user            User         @relation(fields: [userId], references: [id], onDelete: Cascade)
+  formSlug        FormSlug     @relation(fields: [formSlugId], references: [id], onDelete: Restrict)
+  fields          FormField[]
+  submissions     Submission[]
+}
+
+model FormField {
+  id          String    @id @default(uuid(7)) @db.Uuid
+  formId      String    @db.Uuid
+  type        FieldType
+  label       String
+  placeholder String?
+  required    Boolean
+  options     Json?
+  order       Int
+  seedKey     String?
+  form        Form      @relation(fields: [formId], references: [id], onDelete: Cascade)
+
+  @@unique([formId, seedKey])
+}
+
+model Submission {
+  id             String   @id @default(uuid(7)) @db.Uuid
+  formId         String   @db.Uuid
+  answers        Json
+  fieldsSnapshot Json
+  submittedAt    DateTime @default(now())
+  seedKey        String?
+  form           Form     @relation(fields: [formId], references: [id], onDelete: Cascade)
+
+  @@unique([formId, seedKey])
+}

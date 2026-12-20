@@ -16,7 +16,7 @@ Owner-approved decisions in this file override the original brief where they dif
 - **Repo:** `https://github.com/Hamani-Aymen/formline` (public, MIT license).
 - **Backend (`/server`):** Node.js 26.15.1, TypeScript (`strict: true`, `noUncheckedIndexedAccess: true`, no `any`), Express 5.3.0, PostgreSQL 16, Prisma ORM 7.10.1, Zod for all request validation, Argon2id, server-side sessions in `httpOnly` cookies, `cookie-parser`, `helmet`, `cors`, `express-rate-limit`, Vitest + Supertest.
 - **Frontend (`/client`):** Angular 22.3.4 standalone components and signals, TypeScript 6.0.3, Tailwind CSS. Built into static assets and served by Express in production so the entire app deploys as **one container**.
-- **Infra and deployment:** Multi-stage `Dockerfile` based on `node:26.15.1-bookworm-slim`, running as a non-root user, with a `HEALTHCHECK` against `GET /api/health`. The image build runs `prisma generate` because `server/generated/` is excluded from the Docker context. `docker-compose.yml` (local Postgres 16 + app), `.env.example`, `render.yaml` (Render Blueprint: Docker Web Service + Managed PostgreSQL), GitHub Actions CI (`.github/workflows/ci.yml`: typecheck, lint, build, API tests, `npm audit`, gitleaks), `.github/dependabot.yml`, and `.github/pull_request_template.md`.
+- **Infra and deployment:** Multi-stage `Dockerfile` based on `node:26.15.1-bookworm-slim`, running as a non-root user, with a `HEALTHCHECK` against `GET /api/health`. The image build runs `prisma generate` because `server/generated/` is excluded from the Docker context. `docker-compose.yml` (local Postgres 16 + app), `.env.example`, `render.yaml` (Render Blueprint: Docker Web Service + Managed PostgreSQL), GitHub Actions CI (`.github/workflows/ci.yml`: typecheck, lint, build, API tests, `docker build`, `npm audit`, gitleaks), `.github/dependabot.yml`, and `.github/pull_request_template.md`. The runtime image contains the Prisma CLI incidentally, through an optional peer dependency. A Prisma CLI invocation (`migrate status`) was observed to fail in the image as built (OpenSSL missing, non-root user cannot write engine files). The image is not a validated migration runner. Production migration delivery is a separate decision.
 
 Exact package pins, Prisma 7 setup, and security defaults are in [Locked decisions](#9-locked-decisions).
 
@@ -243,15 +243,19 @@ Pin exact versions. Do not use ranges. Do not install Prisma 8 release candidate
 - Recorded image digest after the owner pull: `sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214`
 - Milestone 1 `Dockerfile` pins `FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214`
 
+Direct dependencies are declared with exact versions in the `server/` and `client/` manifests. The `.npmrc` files set `save-exact=true` for future dependency saves and `engine-strict=true` for npm engine enforcement. Lockfiles pin the resolved trees. Both manifests declare `engines.node` `26.15.1`. The refusal on another Node (`EBADENGINE`, observed on 24.18.0) was verified in both `server/` and `client/`. `@angular/cli` and `@angular/build` are `22.3.2`, while the Angular framework packages are `22.3.4`.
+
+`server/package.json` overrides `effect` to `3.22.6` under `@prisma/config` only (GHSA-7589-6fvf-x4pw: `@prisma/config@7.10.1` pins `3.20.0`). Remove the override once the locked Prisma version no longer pins a vulnerable `effect`.
+
 If Node 26 fails on Render with native addons or Prisma, stop and ask the owner before changing the runtime pin.
 
 Dependabot must ignore Prisma 8 major upgrades. Milestone 1 adds `.github/dependabot.yml`.
 
 TypeScript uses `strict: true` and `noUncheckedIndexedAccess: true`. ESLint treats `@typescript-eslint/no-explicit-any` as an error.
 
-CI runs typecheck, lint, build, API tests, `npm audit`, and gitleaks against a disposable PostgreSQL 16 database. Milestone 1 adds `.github/pull_request_template.md`.
+CI runs typecheck, lint, build, API tests, a `docker build`, `npm audit`, and gitleaks against a disposable PostgreSQL 16 database. Milestone 1 adds `.github/pull_request_template.md`.
 
-API tests use one freshly created disposable PostgreSQL 16 database per CI run. Tests create unique data, including emails and form titles. They never `TRUNCATE`. `TRUNCATE User CASCADE` or `TRUNCATE Form CASCADE` does not remove `FormSlug` rows, because `Form` references `FormSlug` and `FormSlug` does not reference `Form`. Leftover slug rows then collide with later tests. A cleanup that includes `FormSlug` fails on the reject trigger. Rolling back one transaction per test isolates a case only when the code under test uses that same transaction-scoped client. An HTTP test server with its own Prisma pool does not join an outer test transaction. Clearing a local development database uses `prisma migrate reset`, which drops and recreates the schema.
+API tests use one freshly created disposable PostgreSQL 16 database per CI run. Tests create unique data, including emails and form titles. They never `TRUNCATE`. `TRUNCATE User CASCADE` or `TRUNCATE Form CASCADE` does not remove `FormSlug` rows, because `Form` references `FormSlug` and `FormSlug` does not reference `Form`. Leftover slug rows then collide with later tests. A cleanup that includes `FormSlug` fails on the reject trigger. Rolling back one transaction per test isolates a case only when the code under test uses that same transaction-scoped client. An HTTP test server with its own Prisma pool does not join an outer test transaction. API tests run only against a database named `formline_test` (`TEST_DATABASE_URL`: `postgresql:` or `postgres:` scheme, loopback host). There is no bypass flag, and the development database is never written by tests. `formline_test` keeps the canonical `FormSlug` rows permanently. `npm run test:reset` is owner-run and restricted to `formline_test`. Resetting any other database is a separate destructive operation that needs explicit owner approval and verification of the target.
 
 The Docker build runs `prisma generate` inside the image.
 
