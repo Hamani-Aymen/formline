@@ -1,8 +1,10 @@
 # Milestone 1, Module 2 plan: Demo Data and Seed Lifecycle
 
-Status: **PLAN ONLY (revision 3).** No `src/` code, schema, migration, workflow, or dependency change is authorized by this document. Implementation needs a separate owner approval that names this revision.
+Status: **PLAN ONLY (revision 4).** No `src/` code, schema, migration, workflow, `SPEC.md`, or dependency change is authorized by this document. Implementation needs a separate owner approval that names this revision.
 
-Branch: `feat/m1-module-2-seed-lifecycle`. Revision 1 is commit `b0694f3`, revision 2 is `e1df9bf`. Revision 3 responds to the second round of two independent reviews (section 8).
+Branch: `feat/m1-module-2-seed-lifecycle`. Revision 1 is commit `b0694f3`, revision 2 is `e1df9bf`. Revisions 3 and 4 respond to the second and third rounds of two independent reviews (section 8).
+
+**Implementation gates still open:** owner decisions D3, D4, D7, D10, Q3 (section 5) and, because D10 extends a SPEC rule, an explicit owner authorization of the separate `SPEC.md` line 202 amendment recorded in section 5. Reviewer recommendations are not owner decisions; none of these is treated as approved until the owner says so.
 
 ## 1. Classification and documents
 
@@ -25,7 +27,12 @@ Raw outputs were captured on 2026-12-20 on Node 26.15.1 and are reproduced in th
 | ---- | ------ |
 | `argon2.verify` on stored-hash inputs behaves in **three** ways: returns `true`, returns `false`, or throws, and the thrown type and message vary. See the matrix in 4.1 | Node script run in `server/` |
 | `argon2.verify` returns `true` for a valid hash of the right password with **other parameters** (`m=4096`) and with **other variants** (`argon2i`, `argon2d`) | same matrix |
-| `argon2@0.45.3` exports `needsRehash`. It returns `true` for `m=4096` but **`false` for a correct-parameter `argon2i` and `argon2d` hash**, so it does not detect a wrong variant. It throws `TypeError` on a malformed hash | same script |
+| `argon2@0.45.3` exports `needsRehash`. It returns `true` for the `m=4096` hash. For `argon2i` and `argon2d` hashes created with the **locked** memory, time and parallelism values (the exact inputs tested) it returns `false`, so on those inputs it does not flag the wrong variant. It throws `TypeError` on a malformed hash. It is not used | same script |
+| `argon2.hash` with the project options yields a 22-character salt part (16 bytes) and a 43-character digest part (32 bytes), unpadded. Passing `saltLength: 16, hashLength: 32` explicitly gives the same lengths. 300 fresh hashes all matched the strict pattern in 4.1 | script, `server/` |
+| `@prisma/adapter-pg@7.10.1` `startTransaction` sends `BEGIN` and then, when an isolation level is passed, `SET TRANSACTION ISOLATION LEVEL <level>` as the next statement, before control returns to the transaction callback | `adapter-pg/dist/index.js` lines 755 to 761 |
+| PostgreSQL rejects `SET TRANSACTION ISOLATION LEVEL` after any query, and `set_config(...)` is a query: `BEGIN; set_config; SET TRANSACTION ISOLATION LEVEL` fails with `25001`. The order `BEGIN; SET TRANSACTION ISOLATION LEVEL READ COMMITTED; set_config('lock_timeout', '25000ms', true)` works and shows `read committed` and `25s` | script against `formline_test` |
+| `set_config('lock_timeout', $1, true)` accepts a bound parameter. `2147483647ms` is accepted, `2147483648ms` fails with `22023`, `0ms` is accepted and **disables** the timeout, and `1ms; DROP TABLE x` fails with `22023`. The setting does not survive `COMMIT` | same script |
+| `npm run test:reset` runs `server/src/testing/reset-test-database.ts`: the test-database guard (`TEST_DATABASE_URL` set, `postgres(ql):` scheme, loopback host, database named exactly `formline_test`), then the installed Prisma CLI `migrate reset --force` with `DATABASE_URL` replaced by that URL. The file's own comment: "Destructive: drops and recreates the schema of the test database only" | `server/src/testing/reset-test-database.ts`, `test-database.ts` |
 | `@prisma/adapter-pg@7.10.1` maps SQLSTATE `23505` to `UniqueConstraintViolation` with `constraint: { index: error.constraint }`. It has no case for `23514`: that falls to `default` (`kind: "postgres"`, `code`, `message`, `detail`) and drops the constraint name | `server/node_modules/@prisma/adapter-pg/dist/index.js`, `mapDriverError` |
 | A `pg` `options` string splits on whitespace. `-c default_transaction_isolation=repeatable read` fails with `invalid value for parameter "default_transaction_isolation": "repeatable"`. `-c default_transaction_isolation=repeatable\ read` (JS string `'...repeatable\\ read'`) works and `SHOW default_transaction_isolation` returns `repeatable read`; `application_name` is also honored | script against `formline_test`, read-only `SHOW` |
 | Prisma client exposes `isolationLevel: 'ReadCommitted'` | `server/generated/prisma/internal/prismaNamespace.ts` |
@@ -39,7 +46,7 @@ Raw outputs were captured on 2026-12-20 on Node 26.15.1 and are reproduced in th
 | The live ruleset `29976577` is `active` and includes `required_status_checks` with context `verify`, integration id `15368` (`updated_at` 2026-12-20T12:39:45+01:00) | `gh api repos/Hamani-Aymen/formline/rulesets/29976577` |
 | `formline_test` already holds the two canonical `FormSlug` rows permanently. Tests run serially (`fileParallelism: false`) through `requireTestDatabaseUrl()` | `M1-verification.md` notes, `vitest.config.ts`, `form-slug.test.ts` |
 
-Not yet verified (proven at implementation, not assumed): whether Prisma issues an explicit isolation statement for `ReadCommitted` when the connection default differs (the test in 4.7 is built to detect this); whether Prisma's interactive-transaction `timeout` cancels a database-side lock wait (hence the `lock_timeout` in 4.3); the Prisma error shape for a `23505` raised inside `$executeRaw`.
+Not yet verified (proven at implementation, not assumed): that the Prisma client passes `ReadCommitted` to the adapter as `READ COMMITTED` (the adapter does emit the statement, see above; the test in 4.7 proves the end-to-end result); whether Prisma's interactive-transaction `timeout` cancels a database-side lock wait (hence the `lock_timeout` in 4.3); the Prisma error shape for a `23505` raised inside `$executeRaw`.
 
 ## 4. Design
 
@@ -47,9 +54,15 @@ Not yet verified (proven at implementation, not assumed): whether Prisma issues 
 
 Exports only:
 
-- `hashPassword(plain: string): Promise<string>`: NFC normalize, then `argon2.hash` with `argon2id`, `memoryCost: 19456`, `timeCost: 2`, `parallelism: 1`.
+- `hashPassword(plain: string): Promise<string>`: NFC normalize, then `argon2.hash` with `argon2id`, `memoryCost: 19456`, `timeCost: 2`, `parallelism: 1`, and the lengths made explicit as `saltLength: 16`, `hashLength: 32` (they equal the package defaults, verified in section 3, so the locked format no longer depends on a default).
 - `verifyPassword(hash: string, plain: string): Promise<boolean>`: NFC normalize, then `argon2.verify`. Strict: it does not swallow errors.
-- `isLockedFormatHash(hash: string): boolean`: a pure structural check that the encoded string has the locked shape: `^\$argon2id\$v=19\$m=19456,t=2,p=1\$[A-Za-z0-9+/]+\$[A-Za-z0-9+/]+$`. It never calls argon2 and never throws.
+- `isLockedFormatHash(hash: string): boolean`: a pure structural check of the **complete** encoding, with exact lengths and canonical unpadded Base64. It never calls argon2 and never throws. Pattern (no unbounded quantifier, so there is no backtracking risk on a long database value):
+
+  ```
+  ^\$argon2id\$v=19\$m=19456,t=2,p=1\$[A-Za-z0-9+/]{21}[AQgw]\$[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]$
+  ```
+
+  Reasoning: the salt part is 16 bytes = 128 bits in 22 Base64 characters (132 bits), so the last 4 bits are zero and the last character must be one of `A Q g w`. The digest part is 32 bytes = 256 bits in 43 characters (258 bits), so the last 2 bits are zero and the last character must be one of `A E I M Q U Y c g k o s w 0 4 8`. Padding `=` and URL-safe characters are rejected. A test checks the pattern against 300 fresh hashes (all matched in the experiment) and the two last-character sets by brute force over all 64 characters.
 
 Observed behavior of `argon2.verify(hash, 'FormlineDemo2026!')` on stored-hash inputs:
 
@@ -65,22 +78,43 @@ Observed behavior of `argon2.verify(hash, 'FormlineDemo2026!')` on stored-hash i
 | params present, hash part missing or empty | throws `TypeError: Cannot read properties of undefined (reading 'byteLength')` |
 | `v=zz` | throws `TypeError: pchstr contains too many fileds: 5/4` |
 | `m=abc` or `m=0,t=0,p=0` | throws plain `Error: Memory cost is too small` |
-| truncated hash part, `$argon2x$` id, bcrypt-like string | returns `false` |
+| `$argon2x$` id, bcrypt-like string | returns `false` |
 
-Conclusion drawn from the matrix: the thrown **type and message are not stable or uniform** (`TypeError` with several messages, and a plain `Error`). A seed that catches only `TypeError` starting with `pchstr` would crash on realistic corrupt rows, and one that catches everything could hide programming errors. So the seed **does not rely on catching**. It decides with `isLockedFormatHash` first:
+Second matrix, **locked prefix `m=19456,t=2,p=1` with a wrong-shaped salt or digest part** (loose pattern with `+` quantifiers versus the strict pattern above; raw results from the revision 4 experiment):
 
-- Not locked-format (malformed, wrong variant, wrong parameters, wrong version): treat as non-conforming. `verifyPassword` is not called.
-- Locked-format: call `verifyPassword`. `true` keeps the hash. `false` (for example a truncated hash part) replaces it. **Any exception from this call propagates and fails the seed loudly**, because after the format check it is not an expected corruption path.
+| Stored value (locked prefix) | Loose pattern | Strict pattern | `argon2.verify` |
+| ---------------------------- | ------------- | -------------- | --------------- |
+| fresh hash | match | match | `true` |
+| salt 20 characters | match | reject | `false` |
+| salt 24 characters | match | reject | `false` |
+| salt 1 character | match | reject | **throws** `Error: Salt is too short` |
+| digest 38 characters | match | reject | `false` |
+| digest 60 characters | match | reject | `false` |
+| digest 1 character | match | reject | **throws** `Error: Output pointer is NULL` |
+| digest 100 000 characters | match | reject | `false` |
+| digest with non-canonical last character | match | reject | `false` |
+| salt with non-canonical last character | match | reject | `false` |
+| digest with `=` padding | reject | reject | throws `TypeError: params names must satisfy ...` |
+| digest with `-` and `_` | reject | reject | throws `TypeError: params must be in the format name=value` |
 
-This also settles hash-policy compliance (4.3, D10) without `needsRehash`, which fails to flag a wrong variant (matrix above). Neither the password nor the stored hash is ever put in an error message or log line.
+This confirms the review finding: the loose pattern let two shapes through that make `argon2.verify` throw (1-character salt or digest), which would have crashed the seed and, in Module 3, produced a `500`. The strict pattern rejects both before argon2 is called.
 
-Tests in `password.test.ts`: NFC equivalence (composed and decomposed), correct and incorrect verify, encoded-string prefix, `isLockedFormatHash` accepts a fresh hash and rejects every row of the matrix (generated in the test with `argon2` itself, nothing hard-coded except malformed literals), a truncated-hash-part value is locked-format and `verifyPassword` returns `false`, and error messages never contain the input.
+Conclusion: thrown **types and messages are not uniform** (several `TypeError` messages and plain `Error`s). A seed that catches only `TypeError` starting with `pchstr` would crash on realistic corrupt rows, and one that catches everything could hide programming errors. So the seed **does not rely on catching**. The contract is:
+
+- Invalid stored encoding (`isLockedFormatHash` false: malformed, wrong variant, wrong version, wrong parameters, wrong lengths, non-canonical Base64): non-conforming. `verifyPassword` is **not called**.
+- Locked-format, correct password: `verifyPassword` returns `true`; keep the hash.
+- Locked-format, wrong password (including a random exact-length canonical value that is not a real hash): `verifyPassword` returns `false`; replace.
+- Anything thrown by `verifyPassword` on a locked-format value is unexpected (for example a runtime failure) and **propagates**, failing the seed loudly. The test suite includes exact-length canonical random strings to show `verify` returns `false` for them; that is evidence for the sampled inputs, not a proof for every possible string.
+
+This settles hash-policy compliance (4.3, D10) without `needsRehash`. Neither the password nor the stored hash is ever put in an error message or log line.
+
+Tests in `password.test.ts`: NFC equivalence (composed and decomposed), correct and incorrect verify, encoded-string prefix, `isLockedFormatHash` accepts 300 fresh hashes, and rejects each row of both matrices (valid-but-wrong-parameter and wrong-variant hashes are generated in the test with `argon2` itself; malformed literals are hard-coded), the last-character sets are checked by brute force over all 64 Base64 characters, 50 random exact-length canonical strings are locked-format and `verifyPassword` returns `false` for each, and error messages never contain the input.
 
 Module 3 reuses `isLockedFormatHash` and `verifyPassword` for login (a non-conforming stored hash is a failed login, a generic `401`, never a `500`).
 
 ### 4.2 Seed layout and tooling (D1, D2)
 
-- Logic: `server/src/seed/` (typechecked, linted, tested, no `any`). Exports `runSeed(prisma: PrismaClient, options?: { lockTimeoutMs?: number }): Promise<SeedResult>`. The client is a parameter, so tests run it against `formline_test` and never read `DATABASE_URL`.
+- Logic: `server/src/seed/` (typechecked, linted, tested, no `any`). Exports `runSeed(prisma: PrismaClient, options?: { lockTimeoutMs?: number }): Promise<SeedResult>`. The client is a parameter, so tests run it against `formline_test` and never read `DATABASE_URL`. `lockTimeoutMs` is validated at runtime before any transaction starts: it must be an integer from `1` to `2_147_483_647` (PostgreSQL's maximum in milliseconds; `0` is rejected because it **disables** the timeout, and non-integers are rejected). Default `25_000`.
 - Entry: **`server/prisma/seed.ts`**, a thin file that reads `DATABASE_URL` through `readEnv`, builds the client with `createPrismaClient`, calls `runSeed`, disconnects, and sets the exit code. This keeps the path `SPEC.md` names (line 123), so **no SPEC change is needed.**
 - Tooling coverage: add `"prisma/seed.ts"` to `include` in `server/tsconfig.json` only. `tsconfig.build.json` is not touched; compiling and shipping the seed for Milestone 4 is a Milestone 4 decision (the runtime image has no `tsx`). The first implementation run must show `typecheck`, `lint` and `build` still pass.
 - Command: add `"seed": "tsx prisma/seed.ts"` to `server/package.json` scripts. No `prisma db seed` wiring: `prisma7.config.ts` has no `seed` key and none was requested.
@@ -93,13 +127,15 @@ Lock order, stated once: **reserved `FormSlug` rows (`beta-waitlist`, then `prod
 Pre-transaction (hashing never happens inside the transaction):
 
 1. Read the demo user (normalized email `demo@formline.app`). Snapshot: `exists`, and if so `observedHash`.
-2. If it exists: if `isLockedFormatHash(observedHash)`, `verified = await verifyPassword(observedHash, DEMO_PASSWORD)`; otherwise `verified = false` (no argon2 call). Define `conforming = isLockedFormatHash(observedHash) && verified`.
+2. If it exists: if `isLockedFormatHash(observedHash)`, `verified = await verifyPassword(observedHash, DEMO_PASSWORD)`; otherwise `verified = false` (no argon2 call). Define `conforming = isLockedFormatHash(observedHash) && verified`. Any exception from `verifyPassword` on a locked-format value propagates (4.1).
 3. If the user does not exist or `conforming` is false, compute `replacement = await hashPassword(DEMO_PASSWORD)`.
 
 Transaction: `prisma.$transaction(fn, { isolationLevel: ReadCommitted, maxWait: 10_000, timeout: 30_000 })` (D6). Statements in order:
 
-0. `SET LOCAL lock_timeout = '<lockTimeoutMs>ms'` (default 25 000 ms), first statement. A stuck seed then fails on the database side with `55P03` and rolls back. Prisma's own `timeout` is not assumed to cancel a lock wait.
-1. Assert `current_setting('transaction_isolation') = 'read committed'`; throw otherwise.
+Before the callback runs, the adapter has already sent `BEGIN` and `SET TRANSACTION ISOLATION LEVEL READ COMMITTED` (section 3). That order is mandatory: a `set_config` before it fails with `25001`. So the first statement of the callback is:
+
+0. `SELECT set_config('lock_timeout', $1, true)` with the bound value `'<lockTimeoutMs>ms'` (default 25 000 ms; the value was validated as an integer from 1 to 2 147 483 647, and it is a bound parameter, never interpolated into SQL). `is_local = true` scopes it to this transaction. A stuck seed then fails on the database side with `55P03` and rolls back. PostgreSQL's `lock_timeout` applies **per lock acquisition**, not to the whole transaction, so Prisma's `timeout: 30_000` remains the separate overall bound, and Prisma's `timeout` is not assumed to cancel a lock wait.
+1. Assert both settings took effect inside the transaction, and throw otherwise: `current_setting('transaction_isolation') = 'read committed'`, and `(SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout') = <lockTimeoutMs>` (`pg_settings` reports milliseconds for this setting).
 2. Insert the reserved slugs with **two statements in the same order as the locks**: `INSERT INTO "FormSlug" (id, slug, reserved) VALUES ($1, 'beta-waitlist', true) ON CONFLICT (slug) DO NOTHING`, then the same for `product-feedback-survey`. Not an upsert. Ids come from `crypto.randomUUIDv7()`. A fixed order prevents two concurrent first runs from deadlocking on opposite insert orders.
 3. `SELECT id FROM "FormSlug" WHERE slug = $1 FOR UPDATE`, one statement per slug, same order.
 4. Demo user: `SELECT id, "passwordHash" FROM "User" WHERE email = $1 FOR UPDATE` and compare with the snapshot:
@@ -203,7 +239,7 @@ Files: `server/src/password.test.ts`, `server/src/seed/seed.test.ts`, `server/sr
 
 Harness (all in test files):
 
-- **Isolation proof.** The test Prisma client is `PrismaPg({ connectionString, options: '-c default_transaction_isolation=repeatable\\ read', application_name: 'formline-seed-test' })`. A negative control first runs `SHOW default_transaction_isolation` on that client and asserts `repeatable read`, so the harness is proven before it is trusted. The seed's step 1 assertion then passes only if the seed itself chose Read Committed. **There is no test-side fallback.** If the assertion fails, that is a finding to investigate. If the pinned adapter really needs an extra statement, it becomes part of the production seed transaction (first statement, before any query) and this same test exercises it.
+- **Isolation proof.** The test Prisma client is `PrismaPg({ connectionString, options: '-c default_transaction_isolation=repeatable\\ read', application_name: 'formline-seed-test' })`. A negative control first runs `SHOW default_transaction_isolation` on that client and asserts `repeatable read`, so the harness is proven before it is trusted. The seed's step 1 assertion then passes only if the seed itself chose Read Committed. **There is no test-side fallback.** If the assertion fails, that is a finding to investigate. Any production workaround belongs in the seed transaction itself (it would have to precede every query, see section 3) and this same test then exercises it. The seed's step 1 also asserts `lock_timeout`, so one passing run shows both settings took effect inside the transaction.
 - **Deterministic waiting.** A side `pg` client holds a lock. The test polls `pg_stat_activity` for `application_name = 'formline-seed-test' AND wait_event_type = 'Lock'`, with a timeout, never a fixed sleep. By then the pre-transaction check is finished.
 
 | Test | Proves (M1-verification row) |
@@ -215,7 +251,7 @@ Harness (all in test files):
 | Stored hash is correct, locked-format: hash unchanged, an existing demo session survives | Demo session revoke (negative case) |
 | Stored hash is a different valid locked-format hash (wrong password): replaced, password verifies, session gone | Demo session revoke |
 | **Correct demo password, wrong parameters (`m=4096`), then wrong variant (`argon2i`):** each is replaced by a locked-format hash, sessions deleted | Nonconforming valid hash |
-| Malformed stored hashes, one per matrix row in 4.1 including one that makes `argon2.verify` throw plain `Error` (`m=abc`) and one that returns `false` (truncated hash part): none crash the seed, all are replaced, sessions deleted | Malformed stored hash |
+| Malformed stored hashes, one per row of both matrices in 4.1, including values that make `argon2.verify` throw `TypeError` and plain `Error` (`m=abc`, 1-character salt, 1-character digest) and values it returns `false` for (wrong-length parts): none crash the seed, all are replaced, sessions deleted. A locked-format random value (exact lengths, canonical Base64, not a real hash) is replaced through `verifyPassword` returning `false` | Malformed stored hash |
 | Stale state, three cases through the lock wait: side client holds the `beta-waitlist` slug `FOR UPDATE`; seed waits; side client (a) changes the demo hash, (b) deletes the demo user, (c) inserts the demo user when it was absent; release; seed redoes and finishes correctly | Stale state redo |
 | `withStaleRetry`: succeeds on attempt 2; throws after 3 stale attempts (pure unit test with a fake) | Stale state redo (bound) |
 | **Concurrent first run:** no demo user and no canonical forms; two `PrismaClient`s call `runSeed` together; both resolve; one demo user; one form per reserved slug | Concurrent first run |
@@ -223,8 +259,8 @@ Harness (all in test files):
 | **Lock order, observed in PostgreSQL:** (1) side client holds `product-feedback-survey` `FOR UPDATE`; seed waits; `SELECT ... FOR UPDATE NOWAIT` on `beta-waitlist` from the side client fails (seed already holds it). (2) side client holds `beta-waitlist`; seed waits; `NOWAIT` on `product-feedback-survey` succeeds (seed has not taken it) | Seed slug lock, Seed lock order |
 | Side client holds `FOR SHARE` on an existing canonical `Form` row (as a submission would); seed blocks until release | Seed form row lock |
 | Side client holds the demo `User` row `FOR UPDATE`; seed waits; after release it finishes | Seed user row lock |
-| **Lock timeout:** side client holds a slug lock past `lockTimeoutMs` (the test passes 500); seed fails with `55P03` and the database is unchanged | Seed lock timeout |
-| **Rollback after all writes.** Pre-state is modified: valid wrong-password hash, a demo session, a canonical field relabelled, a canonical submission changed, a canonical form `DRAFT`, an extra form. The side client creates a test-only function and trigger, both with names unique to the test (for example `formline_test_inject_failure`), `BEFORE INSERT OR UPDATE ON "Submission" FOR EACH ROW WHEN (NEW."seedKey" = 'pf-sub-6')`, raising an exception whose message includes a fixed marker and `NEW."seedKey"`. Setup: `DROP ... IF EXISTS` first, `CREATE` in `beforeAll`, `DROP` in `afterAll` (and a `finally`). `CREATE TRIGGER` takes a strong lock on `Submission`, so this file never runs concurrently with others (already serial). The test asserts all three: (1) the seed rejects with that exact database error; (2) the error text names `pf-sub-6`, which by the fixed write order of 4.3 is the final fixture write; (3) a full snapshot of demo user, sessions, forms, fields and submissions equals the pre-seed snapshot | Seed rollback atomicity |
+| **Lock timeout:** side client holds a slug lock past `lockTimeoutMs`; seed fails with `55P03` and the database is unchanged. **Only this test passes a short value (500 ms).** Every other lock-wait test uses the default 25 000 ms, so slow CI machines cannot trip them. A separate unit test shows `runSeed` rejects `0`, negative numbers, non-integers, `NaN`, and values above `2_147_483_647` before opening a transaction | Seed lock timeout |
+| **Rollback after all writes.** Pre-state is modified: valid wrong-password hash, a demo session, a canonical field relabelled, a canonical submission changed, a canonical form `DRAFT`, an extra form. The side client creates a test-only function and trigger, both with names unique to the test (for example `formline_test_inject_failure`), `BEFORE INSERT OR UPDATE ON "Submission" FOR EACH ROW WHEN (NEW."seedKey" = 'pf-sub-6')`, raising an exception whose message includes a fixed marker and `NEW."seedKey"`. Setup: `DROP ... IF EXISTS` first, `CREATE` in `beforeAll`, `DROP` in `afterAll` (and a `finally`). `CREATE TRIGGER` takes a strong lock on `Submission`, so this file never runs concurrently with others (already serial). The test asserts all three: (1) the seed rejects with that exact database error; (2) the error text names `pf-sub-6`, which by the fixed write order of 4.3 is the final fixture write; (3) a full snapshot of demo user, sessions, forms, fields and submissions equals the pre-seed snapshot. Two variants run, so the claim is tied to a real statement each time: the `pf-sub-6` row **exists** in the pre-state (the seed's upsert issues an `UPDATE`), and the `pf-sub-6` row was deleted beforehand (the upsert issues an `INSERT`) | Seed rollback atomicity |
 | A fixed canonical field id sits on the wrong form: seed throws the integrity error and writes nothing | Canonical ownership integrity |
 | Canonical form owned by a non-demo user: seed throws and that user's rows are unchanged | Canonical ownership integrity |
 | `randomUUIDv7` output used by seed has version nibble `7` and variant `8` to `b` (generator unit test) | Slug id UUIDv7 (generator) |
@@ -232,7 +268,7 @@ Harness (all in test files):
 | Fixture consistency (rules at the end of 4.5) | Seed field keys |
 | Seed transaction isolation harness above | Seed isolation |
 
-**Fresh-database test (`seed-fresh-db.test.ts`, opt-in).** The permanent rows in `formline_test` mean a missing-slug scenario cannot be made by deleting anything. The test therefore only runs when `FORMLINE_FRESH_DB_TEST=1` is set in the environment, and then **requires** an empty `FormSlug` table (otherwise it fails with "run `npm run test:reset` first"). It never deletes or truncates. It proves: two concurrent first-ever seeds both succeed (insert order is fixed, no deadlock); both `FormSlug` rows exist with `reserved = true` and UUIDv7 ids (`substr(id::text, 15, 1) = '7'`); a further seed reuses the same ids and `reserved` values; repeated seeding never changes them. The default `npm test` skips it. Running it is an owner step (4.8). Whether CI should also run it as an extra step before `Test server` (the CI database starts empty) is owner decision D11, because it changes the workflow file.
+**Fresh-database test (`seed-fresh-db.test.ts`, opt-in).** The permanent rows in `formline_test` mean a missing-slug scenario cannot be made by deleting anything. The test therefore only runs when `FORMLINE_FRESH_DB_TEST=1` is set in the environment (declared with `describe.skipIf`, so without the flag Vitest reports it as **skipped**, never as passed, and the executed-test counts in `M1-verification.md` are not inflated). When it runs, it first asserts **both** preconditions and otherwise fails with "run `npm run test:reset` first": the `FormSlug` table has zero rows, and no `User` with email `demo@formline.app` exists. It never deletes or truncates anything. It proves: two concurrent first-ever seeds both succeed (insert order is fixed, so no deadlock); both `FormSlug` rows exist with `reserved = true`; the stored ids satisfy **both** `substr(id::text, 15, 1) = '7'` (UUID version) **and** `substr(id::text, 20, 1) IN ('8','9','a','b')` (RFC 4122 variant); a further seed reuses the same ids and `reserved` values; repeated seeding never changes them. The default `npm test` skips it. Whether CI should also run it as an extra step before `Test server` (the CI database starts empty) is owner decision D11 (deferred: it changes the workflow file). **Deferring CI is not an exemption: the test must be run manually and its result recorded in `M1-verification.md` before Module 2 is accepted.**
 
 ### 4.8 Manual verification (for the owner after implementation)
 
@@ -245,12 +281,14 @@ npm test
 npm run build
 ```
 
-Essential. Then, optional, the fresh-database proof (this resets `formline_test`, which is allowed because it is the disposable test database):
+Essential. Then, required before Module 2 is accepted, the fresh-database proof:
 
 ```powershell
 npm run test:reset
 $env:FORMLINE_FRESH_DB_TEST = "1"; npx vitest run src/seed/seed-fresh-db.test.ts; Remove-Item Env:FORMLINE_FRESH_DB_TEST
 ```
+
+What `npm run test:reset` touches (read from `server/src/testing/reset-test-database.ts` and `test-database.ts`): it refuses to run unless `TEST_DATABASE_URL` is a `postgres(ql):` URL on a loopback host naming a database called exactly `formline_test`. It then runs the installed Prisma CLI `migrate reset --force` with `DATABASE_URL` overridden to that URL, so the development database `formline` is not the target. The effect is destructive for `formline_test`: the schema is dropped and recreated and every migration is reapplied, which removes **all rows, including the permanent `FormSlug` rows** (a schema drop does not fire the row triggers). That is exactly what the fresh-database test needs and why no row is ever deleted by hand. Caveat: `prisma7.config.ts` has no `seed` key today, so the reset does not seed. If a later change wires `prisma db seed` or `migrations.seed`, the reset would seed as well and the test's empty-table precondition would fail; keep that wiring out unless this test is adapted (the seed-on-reset behavior is Prisma's documented behavior and was not run here).
 
 Then optional, against the dev database (writes demo rows to `formline`, never `formline_test`), run twice to see idempotency:
 
@@ -268,9 +306,21 @@ Nothing is executed during this planning stage.
 | D3 | Fixture content and answer shapes (4.5, now complete as a draft) | Approve, or replace any value. **Blocker.** Copy, descriptions, thank-you messages and the demo `name` are yours |
 | D4 | Helper design: strict `verifyPassword` plus pure `isLockedFormatHash`; the seed never catches argon2 errors (4.1) | Approve. This replaces revision 2's narrow `TypeError` catch, which the matrix showed was unsafe |
 | D7 | Canonical form owned by a non-demo user, or a fixed field id on the wrong form: fail loudly, never repair | Approve |
-| D10 | A stored demo hash that verifies the password but is not Argon2id with the locked parameters is **replaced**, with sessions deleted. `SPEC.md` line 202 reads "If the stored hash already verifies, leave the hash unchanged." Read literally, that would keep it | Approve replacement (matches the Argon2id and locked-parameter requirement at line 288). It extends line 202, so it needs your explicit OK |
-| D11 | Optional CI step that runs the fresh-database test on the empty CI database (workflow change) | Defer; start with the owner-run step |
+| D10 | A stored demo hash that verifies the password but is not Argon2id with the locked parameters is **replaced**, with sessions deleted. `SPEC.md` line 202 reads "If the stored hash already verifies, leave the hash unchanged." Read literally, that would keep it | Approve replacement (matches the Argon2id and locked-parameter requirement at line 288). It extends line 202, so it needs your explicit OK **and** your separate authorization of the SPEC amendment below |
+| D11 | Optional CI step that runs the fresh-database test on the empty CI database (workflow change) | Defer. The manual run and its recorded result are still required before acceptance |
 | Q3 | Carry-forward bullet "Module 2, slug retry" in `M1-verification.md`. Proposed wording: "Milestone 2, ordinary form-create route: reserved-slug rejection and suffix retry on the `FormSlug.slug` unique conflict only. A reserved-slug `CHECK` violation (`23514`) is not a concurrency retry." | Approve. Not edited until you confirm |
+
+**Proposed `SPEC.md` line 202 amendment for D10 (recorded only; `SPEC.md` is not edited until the owner explicitly authorizes this separate documentation change).**
+
+Current text (verified):
+
+> Reseed restores the demo account so the canonical password `FormlineDemo2026!` verifies. If the stored hash already verifies, leave the hash unchanged.
+
+Proposed replacement of the second sentence:
+
+> If the stored hash verifies the demo password and is an Argon2id encoding with version 19 and the locked parameters (`m=19456,t=2,p=1`), leave it unchanged. Otherwise replace it with a hash in the locked format and delete the demo user's existing sessions in the same seed transaction.
+
+Line 203 already requires deleting sessions whenever the hash is replaced, so it needs no change. The wording follows the reviewer proposal and keeps the precise format check in `docs/ai/M1-module-2-plan.md` section 4.1, not in `SPEC.md`.
 
 Engineering choices made in this plan (owner may veto): D1 (logic in `src/seed/`, thin `prisma/seed.ts`, `tsconfig.json` include), D2 (`npm run seed` only), D5 (3 attempts), D6 (`maxWait` 10 s, `timeout` 30 s, `lock_timeout` 25 s; Prisma defaults of 2 s and 5 s are shorter than a wait for in-flight submissions that hold `FOR SHARE`), D8 (no index now), D9 (use `M1-verification.md`).
 
@@ -279,20 +329,41 @@ Engineering choices made in this plan (owner may veto): D1 (logic in `src/seed/`
 - **C1 (resolved):** SPEC path `server/prisma/seed.ts` was outside the TS and lint projects. Resolved by a thin entry plus the `tsconfig.json` include, no SPEC change.
 - **C2 (Q3):** carry-forward wording, pending the owner.
 - **C3 (D3):** answer shapes and rating scale undefined in SPEC. Proposed in 4.5.
-- **C5 (D10):** `SPEC.md` line 202 versus the locked hash parameters. Owner decision.
+- **C5 (D10):** `SPEC.md` line 202 versus the locked hash parameters. Owner decision plus a separately authorized `SPEC.md` edit (proposed text in section 5). Layout (D1) needs no SPEC change; D10 does, so "no SPEC change" applies only to D1.
 - **C6:** `M1-verification.md` said the live ruleset requires `verify` only after the owner applies the JSON. The live ruleset now includes `verify` (section 3). The carry-forward bullet is corrected in the same doc change.
 
 ## 7. Doc delta, reading, plain language
 
-Doc delta in revision 3: this file revised; `M1-verification.md` rows reworded or added (Password hashing, Malformed stored hash, Nonconforming valid hash, Seed lock timeout, Seed rollback atomicity, Slug id UUIDv7, Fresh database slug creation), the Module 3 malformed-hash bullet updated to the matrix finding, and the ruleset bullet corrected. No SPEC, ADR or AGENTS change.
+Doc delta in revision 4: this file revised (strict hash pattern, second matrix, lock-timeout validation and ordering, fresh-database preconditions and skip behavior, `test:reset` effects, D10 SPEC amendment recorded); `M1-verification.md` rows reworded (Malformed stored hash, Seed lock timeout, Seed rollback atomicity, Fresh database slug creation, Password hashing). Revision 3 had added the Nonconforming valid hash, Seed lock timeout, Fresh database slug creation rows, the Module 3 malformed-hash bullet and the ruleset correction. No SPEC, ADR or AGENTS change.
 
 Distinction between the concurrency rows: "Concurrent seed recreate" (pre-existing) is the SPEC scenario with a surviving demo user and one deleted canonical form. "Concurrent first run" has no demo user, so the user insert must serialize. "Fresh database slug creation" is the only one that starts with no reserved slug rows.
 
 Reading: PostgreSQL [explicit locking](https://www.postgresql.org/docs/16/explicit-locking.html), [INSERT ... ON CONFLICT](https://www.postgresql.org/docs/16/sql-insert.html#SQL-ON-CONFLICT), [Read Committed](https://www.postgresql.org/docs/16/transaction-iso.html#XACT-READ-COMMITTED), [`lock_timeout`](https://www.postgresql.org/docs/16/runtime-config-client.html#GUC-LOCK-TIMEOUT), Prisma [interactive transactions](https://www.prisma.io/docs/orm/prisma-client/queries/transactions#interactive-transactions), Node [`crypto.randomUUIDv7`](https://nodejs.org/api/crypto.html), the `argon2` npm README.
 
-Plain language: the seed makes sure the two reserved slug rows exist, then locks them, then the demo user, then the canonical forms, always in that order, so two seeds started together queue instead of colliding. Passwords are hashed before the transaction opens. The seed decides whether the stored demo hash is acceptable by checking its shape first (it must be Argon2id with our exact parameters), then whether it verifies. Anything else is replaced, and the demo user's sessions are deleted in the same transaction. If the demo user changes between the early check and the locked check, the seed starts over, at most three times. Rejected: catching argon2 errors to detect corruption (messages and types are not uniform), `needsRehash` (does not flag a wrong variant), upserting slug rows, catching a unique violation and continuing, hashing inside the transaction, and a failure hook in production code.
+Plain language: the seed makes sure the two reserved slug rows exist, then locks them, then the demo user, then the canonical forms, always in that order, so two seeds started together queue instead of colliding. Passwords are hashed before the transaction opens. The seed decides whether the stored demo hash is acceptable by checking its shape first (it must be Argon2id with our exact parameters), then whether it verifies. Anything else is replaced, and the demo user's sessions are deleted in the same transaction. If the demo user changes between the early check and the locked check, the seed starts over, at most three times. Rejected: catching argon2 errors to detect corruption (messages and types are not uniform), `needsRehash` (returned `false` for `argon2i` and `argon2d` hashes with the locked numeric parameters), a loose Base64 pattern (let 1-character salt and digest values through to a throwing `verify`), upserting slug rows, catching a unique violation and continuing, hashing inside the transaction, and a failure hook in production code.
 
-## 8. Review dispositions (revision 3)
+## 8. Review dispositions
+
+### Revision 4 (third review round)
+
+| Review point | Disposition |
+| ------------ | ----------- |
+| Pattern too loose, unbounded `+`, add length bound (Claude 1, ChatGPT M1) | Accepted. Strict pattern with exact lengths and canonical last-character sets; no unbounded quantifier. Verified: 300 of 300 fresh hashes match |
+| Wrong-length part can make `verify` throw (Claude 2) | **Confirmed.** 1-character salt throws `Salt is too short`, 1-character digest throws `Output pointer is NULL`. Second matrix added; strict pattern rejects both before argon2 runs |
+| D10 extends SPEC line 202 (Claude 3, ChatGPT D10) | Amendment text recorded in section 5, not applied. Needs explicit owner authorization. Reviewer approval is not owner approval |
+| `lock_timeout` placement against `SET TRANSACTION` (Claude 4) | **Confirmed.** Adapter sends `BEGIN` then `SET TRANSACTION ISOLATION LEVEL` before the callback; `set_config` before it fails with `25001`. Step 0 now follows it; step 1 asserts both settings |
+| Short lock timeout trips slow tests (Claude 5) | Only the lock-timeout test uses 500 ms; stated in 4.7 |
+| Rollback trigger path (Claude 6) | Two variants, `UPDATE` and `INSERT`, tied to the pre-state |
+| Fresh-DB test should report skipped (Claude 7) | `describe.skipIf`, reported as skipped |
+| `needsRehash` claim overstated (Claude 8) | Reworded to the exact inputs tested |
+| UUID literal shape (Claude 9) | Checked with a regex for ids `01`, `08`, `11`, `15`: valid UUID version 7, variant 8 |
+| Long table rows (Claude 10) | Left as is; neighbouring rows are equally wide |
+| Fresh-DB UUID assertion must check version and variant (ChatGPT 2) | Both asserted on the stored ids (`substr(id::text, 15, 1)` and `substr(id::text, 20, 1)`) |
+| `lockTimeoutMs` validation (ChatGPT 3) | Integer 1 to 2 147 483 647, bound parameter via `set_config`; `0` rejected because it disables the timeout. Evidence from experiment. Per-acquisition semantics documented |
+| Fresh-DB preconditions and `test:reset` (ChatGPT 4) | Empty `FormSlug` and absent demo user asserted; reset target and destructive effects documented from the source |
+| D3, D4, D7, D10, Q3 approvals (reviewers) | Recorded as recommendations only. The owner has not stated these decisions |
+
+### Revision 3 (second review round)
 
 | Review point | Disposition |
 | ------------ | ----------- |
