@@ -49,6 +49,9 @@ export async function waitForSeedLockWait(
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
+    // Inside an open transaction PostgreSQL freezes pg_stat_activity at the first read. Without this
+    // call a poll made before the seeds connect would keep seeing that old picture.
+    await side.query("SELECT pg_stat_clear_snapshot()");
     const result = await side.query<{ waiting: string }>(
       `SELECT count(*) AS waiting FROM pg_stat_activity
         WHERE application_name = $1 AND wait_event_type = 'Lock'`,
@@ -59,8 +62,13 @@ export async function waitForSeedLockWait(
     }
     await delay(25);
   }
+  await side.query("SELECT pg_stat_clear_snapshot()");
+  const activity = await side.query(
+    `SELECT application_name, state, wait_event_type, wait_event, left(query, 80) AS query
+       FROM pg_stat_activity WHERE datname = current_database() AND pid <> pg_backend_pid()`,
+  );
   throw new Error(
-    `Timed out waiting for ${waiters} seed connection(s) to block on a lock`,
+    `Timed out waiting for ${waiters} seed connection(s) to block on a lock. Activity: ${JSON.stringify(activity.rows)}`,
   );
 }
 
