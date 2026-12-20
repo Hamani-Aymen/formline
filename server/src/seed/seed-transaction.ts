@@ -1,6 +1,5 @@
 import { randomUUIDv7 } from "node:crypto";
-import type { ITXClientDenyList } from "@prisma/client/runtime/client";
-import { Prisma, type PrismaClient } from "../../generated/prisma/client.js";
+import { Prisma } from "../../generated/prisma/client.js";
 import {
   buildFieldsSnapshot,
   CANONICAL_FORMS,
@@ -36,7 +35,7 @@ export type SeedTransactionOutcome = {
 };
 
 /** The client handed to an interactive transaction callback. */
-export type Tx = Omit<PrismaClient, ITXClientDenyList>;
+export type Tx = Prisma.TransactionClient;
 
 type ExistingForm = { readonly id: string; readonly userId: string };
 
@@ -269,10 +268,17 @@ async function restoreCanonicalForm(
 
   for (const field of [...fixture.fields].sort((a, b) => a.order - b.order)) {
     if (storedFixedFields.has(field.id)) {
-      await tx.formField.update({
-        where: { id: field.id },
+      // Locking the parent Form row does not lock its fields. Constraining the write to the
+      // expected form means a field that moved after the integrity check is never updated.
+      const updated = await tx.formField.updateMany({
+        where: { id: field.id, formId },
         data: fieldData(field),
       });
+      if (updated.count !== 1) {
+        throw new SeedStaleStateError(
+          `Canonical field ${field.seedKey} changed after the integrity check`,
+        );
+      }
     } else {
       await tx.formField.create({
         data: { id: field.id, formId, ...fieldData(field) },
@@ -294,8 +300,9 @@ async function restoreCanonicalForm(
     storedSubmissions.map((row) => [row.seedKey, row.id]),
   );
 
+  // Plain code-unit order, not localeCompare: the last write (pf-sub-6) must not depend on the locale.
   for (const submission of [...fixture.submissions].sort((a, b) =>
-    a.seedKey.localeCompare(b.seedKey),
+    a.seedKey < b.seedKey ? -1 : a.seedKey > b.seedKey ? 1 : 0,
   )) {
     const data = {
       answers: submission.answers,
@@ -308,7 +315,15 @@ async function restoreCanonicalForm(
         data: { ...data, formId, seedKey: submission.seedKey },
       });
     } else {
-      await tx.submission.update({ where: { id: storedId }, data });
+      const updated = await tx.submission.updateMany({
+        where: { id: storedId, formId },
+        data,
+      });
+      if (updated.count !== 1) {
+        throw new SeedStaleStateError(
+          `Canonical submission ${submission.seedKey} changed after it was read`,
+        );
+      }
     }
   }
 }
