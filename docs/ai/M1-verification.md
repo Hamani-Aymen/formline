@@ -26,7 +26,7 @@ Each module is reviewed on its own. Milestone 1 then gets one final review of th
 | FormSlug immutable                       | 1      | Updating `FormSlug.slug` or `FormSlug.reserved` to a different value fails; an upsert that writes the same values succeeds                                     |               |          |           |
 | FormSlug migration | 1 | Hand-written migration applies on empty PostgreSQL 16 with no drift against `schema.prisma`; the three `FormSlug` triggers (table, timing, event, enabled state) and the validated reserved-slug `CHECK` exist afterwards |  |  |  |
 | CI database | 1 | API tests use one disposable PostgreSQL 16 database per CI run named `formline_test`, unique test data, and never `TRUNCATE` |  |  |  |
-| Test database guard | 1 | Tests refuse to run unless `TEST_DATABASE_URL` names a database called `formline_test`. There is no bypass flag. The development database is never written by tests |  |  |  |
+| Test database guard | 1 | Tests and `npm run test:reset` refuse to run unless `TEST_DATABASE_URL` is a `postgresql:` or `postgres:` URL, its host is loopback (`localhost`, `127.0.0.1`, `[::1]`), and it names a database called `formline_test`. There is no bypass flag, and refusal messages never echo the URL. The development database is never written by tests |  |  |  |
 | CI extras                                | 1      | CI runs `npm audit` and gitleaks; Dependabot config and PR template exist                                                                                      |               |          |           |
 | Typecheck, lint, test, build             | 1      | All four commands succeed for the module 1 scaffold                                                                                                            |               |          |           |
 | Shared password helper                   | 2      | Module 2 writes one helper for NFC, Argon2id hashing, and password verification; seed uses it for the demo password                                            |               |          |           |
@@ -82,7 +82,7 @@ Each module is reviewed on its own. Milestone 1 then gets one final review of th
 
 ## Owner commands
 
-Do not treat these as already run. Use Node `26.15.1` (`node -v` must print `v26.15.1`). Tests write permanent `FormSlug` rows, so they only run against a database named `formline_test`. Reset that database with `prisma migrate reset` when it accumulates test data.
+Do not treat these as already run. Use Node `26.15.1` (`node -v` must print `v26.15.1`). Tests write permanent `FormSlug` rows, so they only run against a database named `formline_test`. Reset that database with `npm run test:reset` (in `server/`) when it accumulates test data.
 
 Confirm published pins (any directory):
 
@@ -173,7 +173,20 @@ One-time behavioural proof that `TRUNCATE` is rejected, owner-run, on the dispos
 - `.npmrc` in `server/` and `client/` sets `save-exact=true` and `engine-strict=true`, so installs fail on any Node other than `26.15.1`.
 - The `{ "error": "NOT_FOUND" | "BAD_REQUEST" | "PAYLOAD_TOO_LARGE" | "INTERNAL_ERROR" }` bodies are placeholders. The API error envelope is decided in Module 3.
 - The `effect` override in `server/package.json` pins `effect` to `3.22.6` under `@prisma/config` only, because `@prisma/config@7.10.1` pins `3.20.0` (ReDoS advisory GHSA-7589-6fvf-x4pw). Remove it when the locked Prisma version no longer pins a vulnerable `effect`.
+- The health timeout bounds the HTTP response (4 s), not the database operation. `Promise.race` does not cancel the losing query, so a hung database can keep a pooled connection busy after the `503`. Repeated probes against a hung database could exhaust the pool. Accepted for Module 1.
 - The runtime image contains a Prisma CLI by accident (optional peer of `@prisma/client`). It cannot run `migrate deploy` in the image as built: OpenSSL is missing and the non-root user cannot write engine files. Production migration delivery is a separate decision.
+
+## Carry-forward to later modules
+
+Facts and obligations found in Module 1 that Modules 2 and 3 inherit. They authorize nothing by themselves.
+
+- **Module 2, slug retry:** the retry on a taken slug must handle `23514` (reserved-slug `CHECK`) as well as `23505` (unique violation).
+- **Module 2, seed tests:** `formline_test` already contains the two canonical slugs (`product-feedback-survey`, `beta-waitlist`) after the Module 1 tests. Seed tests must expect them.
+- **Module 2, indexes:** likely needs a migration adding indexes on `Session(userId)`, `Form(userId)` and `Submission(formId)`. The Module 1 migration does not create them.
+- **Module 3, email:** trim and lowercase email on register and on login (`SPEC.md` stores it trimmed and lowercased).
+- **Module 3, demo password:** test that replacing the demo password hash invalidates an existing demo cookie (see the Module 2 "Demo session revoke" row).
+- **Module 3, error envelope:** decide the API error envelope before building auth routes. Current bodies are placeholders.
+- **Later docs PR, ruleset:** `.github/rulesets/protect-main-and-develop.json` has only `deletion`, `non_fast_forward` and `pull_request` (0 required approvals) and no required status checks. Compare it with the live GitHub ruleset and update the JSON in the same change if they differ. Requiring CI checks is an owner GitHub setting once CI is stable.
 
 ## Deferred to later milestones
 
