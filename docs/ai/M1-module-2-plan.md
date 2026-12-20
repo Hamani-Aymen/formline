@@ -114,7 +114,7 @@ This settles hash-policy compliance (4.3, D10) without `needsRehash`. Neither th
 
 Tests in `password.test.ts`: NFC equivalence (composed and decomposed), correct and incorrect verify, encoded-string prefix, `isLockedFormatHash` accepts 300 fresh hashes, and rejects each row of both matrices (valid-but-wrong-parameter and wrong-variant hashes are generated in the test with `argon2` itself; malformed literals are hard-coded), the last-character sets are checked by brute force over all 64 Base64 characters, 50 random exact-length canonical strings are locked-format and `verifyPassword` returns `false` for each, and error messages never contain the input.
 
-Module 3 reuses `isLockedFormatHash` and `verifyPassword` for login (a non-conforming stored hash is a failed login, a generic `401`, never a `500`).
+Module 3 reuses `verifyPassword` for login (NFC normalization included). `isLockedFormatHash` enforces the **current seed policy** for the demo account; it is not automatically the acceptance rule for every real account, because a future parameter change would otherwise lock out users whose valid hashes use older parameters. Malformed-hash exceptions at login must become the generic `401`, never a `500`. How to treat valid legacy hashes (accept, rehash on success, or reject) is an explicit Module 3 decision, not settled here.
 
 ### 4.2 Seed layout and tooling (D1, D2)
 
@@ -178,9 +178,9 @@ The seed overwrites canonical fixture content, not only ids, `seedKey` and statu
 
 So an edit to a canonical field label or a canonical sample submission is reverted by reseed, while line 73 keeps canonical forms editable between reseeds.
 
-### 4.5 Fixtures and answer contract (D3, **proposed draft, pending owner approval**)
+### 4.5 Fixtures and answer contract (D3, **approved by the owner 2026-12-20**)
 
-`SPEC.md` fixes only titles, slugs, counts (6 and 4), `PUBLISHED`, stable `seedKey` and field ids. Everything below beyond that is a proposal.
+`SPEC.md` fixes only titles, slugs, counts (6 and 4), `PUBLISHED`, stable `seedKey` and field ids. Everything below beyond that was proposed by the plan and approved as D3.
 
 Global rules: fictional people only; every email uses `example.com`; field ids are fixed constants (UUIDv7-shaped literals, pattern `019b3c00-0000-7000-8000-0000000000NN`, `NN` = `01` to `08` for Product Feedback Survey and `11` to `15` for Beta Waitlist); `submittedAt` values are fixed past UTC timestamps; unanswered optional fields are omitted from `answers`; `HEADING` has no answer; demo user `name` = `Demo User`.
 
@@ -318,22 +318,24 @@ Nothing is executed during this planning stage.
 
 ## 5. Owner decisions
 
-| ID | Decision | Recommendation |
-| -- | -------- | -------------- |
-| D3 | Fixture content and answer shapes (4.5, now complete as a draft) | Approve, or replace any value. **Blocker.** Copy, descriptions, thank-you messages and the demo `name` are yours |
-| D4 | Helper design: strict `verifyPassword` plus pure `isLockedFormatHash`; the seed never catches argon2 errors (4.1) | Approve. This replaces revision 2's narrow `TypeError` catch, which the matrix showed was unsafe |
-| D7 | Canonical form owned by a non-demo user, or a fixed field id on the wrong form: fail loudly, never repair | Approve |
-| D10 | A stored demo hash that verifies the password but is not Argon2id with the locked parameters is **replaced**, with sessions deleted. `SPEC.md` line 202 reads "If the stored hash already verifies, leave the hash unchanged." Read literally, that would keep it | Approve replacement (matches the Argon2id and locked-parameter requirement at line 288). It extends line 202, so it needs your explicit OK **and** your separate authorization of the SPEC amendment below |
+Status: all rows below were decided by the owner on 2026-12-20.
+
+| ID | Decision | Status |
+| -- | -------- | ------ |
+| D3 | Fixture content and answer shapes (4.5) | **Approved** |
+| D4 | Helper design: strict `verifyPassword` plus pure `isLockedFormatHash`; the seed never catches argon2 errors (4.1). Replaces revision 2's narrow `TypeError` catch, which the matrix showed was unsafe | **Approved** (as a technical decision) |
+| D7 | Canonical form owned by a non-demo user, or a fixed field id on the wrong form: fail loudly, never repair | **Approved** |
+| D10 | A stored demo hash that verifies the password but is not Argon2id with the locked parameters is **replaced**, with sessions deleted. `SPEC.md` line 202 formerly read "If the stored hash already verifies, leave the hash unchanged." | **Approved**; the `SPEC.md` line 202 amendment below was authorized and applied |
 | D11 | CI step that runs the fresh-database test on the empty CI database (workflow change) | **Decided by the owner: yes, automate it in CI** (no reliance on a manual run). See 4.7 |
-| Q3 | Carry-forward bullet "Module 2, slug retry" in `M1-verification.md`. Proposed wording: "Milestone 2, ordinary form-create route: reserved-slug rejection and suffix retry on the `FormSlug.slug` unique conflict only. A reserved-slug `CHECK` violation (`23514`) is not a concurrency retry." | Approve. Not edited until you confirm |
+| Q3 | Carry-forward bullet "Module 2, slug retry" in `M1-verification.md`, reworded to: "Milestone 2, ordinary form-create route: reserved-slug rejection and suffix retry on the `FormSlug.slug` unique conflict only. A reserved-slug `CHECK` violation (`23514`) is not a concurrency retry." | **Approved and applied** to `M1-verification.md` |
 
 **`SPEC.md` line 202 amendment for D10 (authorized by the owner on 2026-12-20 and applied in revision 7; text below is what was applied).**
 
-Current text (verified):
+Text before the amendment:
 
 > Reseed restores the demo account so the canonical password `FormlineDemo2026!` verifies. If the stored hash already verifies, leave the hash unchanged.
 
-Proposed replacement of the second sentence:
+Applied replacement of the second sentence:
 
 > If the stored hash verifies the demo password and is an Argon2id encoding with version 19 and the locked parameters (`m=19456,t=2,p=1`), leave it unchanged. Otherwise replace it with a hash in the locked format.
 
@@ -344,9 +346,9 @@ Engineering choices made in this plan (owner may veto): D1 (logic in `src/seed/`
 ## 6. Conflicts and gaps (nothing backfilled to justify code)
 
 - **C1 (resolved):** SPEC path `server/prisma/seed.ts` was outside the TS and lint projects. Resolved by a thin entry plus the `tsconfig.json` include, no SPEC change.
-- **C2 (Q3):** carry-forward wording, pending the owner.
-- **C3 (D3):** answer shapes and rating scale undefined in SPEC. Proposed in 4.5.
-- **C5 (D10):** `SPEC.md` line 202 versus the locked hash parameters. Owner decision plus a separately authorized `SPEC.md` edit (proposed text in section 5). Layout (D1) needs no SPEC change; D10 does, so "no SPEC change" applies only to D1.
+- **C2 (Q3, resolved):** carry-forward wording approved and applied to `M1-verification.md`.
+- **C3 (D3, resolved):** answer shapes and rating scale were undefined in SPEC. Defined in 4.5 and approved by the owner.
+- **C5 (D10, resolved):** `SPEC.md` line 202 versus the locked hash parameters. Owner approved D10 and authorized the `SPEC.md` edit, applied in revision 7 (text in section 5). Layout (D1) needs no SPEC change; D10 does, so "no SPEC change" applies only to D1.
 - **C6:** `M1-verification.md` said the live ruleset requires `verify` only after the owner applies the JSON. The live ruleset now includes `verify` (section 3). The carry-forward bullet is corrected in the same doc change.
 
 ## 7. Doc delta, reading, plain language
@@ -360,6 +362,8 @@ Reading: PostgreSQL [explicit locking](https://www.postgresql.org/docs/16/explic
 Plain language: the seed makes sure the two reserved slug rows exist, then locks them, then the demo user, then the canonical forms, always in that order, so two seeds started together queue instead of colliding. Passwords are hashed before the transaction opens. The seed decides whether the stored demo hash is acceptable by checking its shape first (it must be Argon2id with our exact parameters), then whether it verifies. Anything else is replaced, and the demo user's sessions are deleted in the same transaction. If the demo user changes between the early check and the locked check, the seed starts over, at most three times. Rejected: catching argon2 errors to detect corruption (messages and types are not uniform), `needsRehash` (returned `false` for `argon2i` and `argon2d` hashes with the locked numeric parameters), a loose Base64 pattern (let 1-character salt and digest values through to a throwing `verify`), upserting slug rows, catching a unique violation and continuing, hashing inside the transaction, and a failure hook in production code.
 
 ## 8. Review dispositions
+
+Revisions 1 to 6 below are historical records of what was true at that revision (for example "not applied" or "needs owner approval"). Current status is in the header and section 5.
 
 ### Revision 7 (owner decisions)
 
