@@ -13,6 +13,7 @@
     "lint": "eslint .",
     "test": "prisma generate && vitest run",
     "test:reset": "tsx src/testing/reset-test-database.ts",
+    "seed": "tsx prisma/seed.ts",
     "prisma:generate": "prisma generate",
     "prisma:migrate": "prisma migrate deploy"
   },
