@@ -37,9 +37,14 @@ export function delay(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
 }
 
-/** Polls pg_stat_activity until a seed-test connection waits on a lock. Never a fixed sleep. */
+/**
+ * Polls pg_stat_activity until `waiters` seed-test connections are waiting on a lock at the same
+ * time. Never a fixed sleep. With `waiters = 2` it proves two seed transactions are in flight
+ * together and both blocked.
+ */
 export async function waitForSeedLockWait(
   side: pg.Client,
+  waiters = 1,
   timeoutMs = 20_000,
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
@@ -49,12 +54,14 @@ export async function waitForSeedLockWait(
         WHERE application_name = $1 AND wait_event_type = 'Lock'`,
       [SEED_TEST_APPLICATION_NAME],
     );
-    if (Number(result.rows[0]?.waiting) > 0) {
+    if (Number(result.rows[0]?.waiting) >= waiters) {
       return;
     }
     await delay(25);
   }
-  throw new Error("Timed out waiting for the seed to block on a lock");
+  throw new Error(
+    `Timed out waiting for ${waiters} seed connection(s) to block on a lock`,
+  );
 }
 
 /** Message, meta, code and cause chain, so a PostgreSQL code is found however Prisma wraps it. */
@@ -92,7 +99,35 @@ export function errorDiagnostics(error: unknown): string {
   return parts.join("\n");
 }
 
+/**
+ * The PostgreSQL SQLSTATE of a failed raw query, read from the shape observed with Prisma 7.10.1
+ * and @prisma/adapter-pg: `error.meta.driverAdapterError.cause.code`. Undefined for any other shape.
+ */
+export function postgresErrorCode(error: unknown): string | undefined {
+  if (typeof error !== "object" || error === null || !("meta" in error)) {
+    return undefined;
+  }
+  const meta: unknown = error.meta;
+  if (typeof meta !== "object" || meta === null || !("driverAdapterError" in meta)) {
+    return undefined;
+  }
+  const adapterError: unknown = meta.driverAdapterError;
+  if (typeof adapterError !== "object" || adapterError === null || !("cause" in adapterError)) {
+    return undefined;
+  }
+  const cause: unknown = adapterError.cause;
+  if (typeof cause !== "object" || cause === null || !("code" in cause)) {
+    return undefined;
+  }
+  return typeof cause.code === "string" ? cause.code : undefined;
+}
+
 type JsonValue = unknown;
+
+// Snapshots replace stored secrets with their md5 digest. Equality is still compared in full (a
+// different hash gives a different digest), but a failed assertion never prints a hash or token.
+const USER_ROW = `to_jsonb(u) || jsonb_build_object('passwordHash', md5(u."passwordHash"))`;
+const SESSION_ROW = `to_jsonb(s) || jsonb_build_object('tokenHash', md5(s."tokenHash"))`;
 
 /**
  * Everything the seed can touch for the demo user, as JSON in a stable order. Pass
@@ -105,8 +140,8 @@ export async function demoSnapshot(
   const omit = options.omitFormUpdatedAt === true ? "updatedAt" : "";
   const result = await side.query<{ snapshot: JsonValue }>(
     `SELECT jsonb_build_object(
-       'users', COALESCE((SELECT jsonb_agg(to_jsonb(u) ORDER BY u."id") FROM "User" u WHERE u."email" = $1), '[]'::jsonb),
-       'sessions', COALESCE((SELECT jsonb_agg(to_jsonb(s) ORDER BY s."id") FROM "Session" s
+       'users', COALESCE((SELECT jsonb_agg(${USER_ROW} ORDER BY u."id") FROM "User" u WHERE u."email" = $1), '[]'::jsonb),
+       'sessions', COALESCE((SELECT jsonb_agg(${SESSION_ROW} ORDER BY s."id") FROM "Session" s
                               JOIN "User" u ON u."id" = s."userId" WHERE u."email" = $1), '[]'::jsonb),
        'forms', COALESCE((SELECT jsonb_agg(to_jsonb(f) - $2::text ORDER BY f."id") FROM "Form" f
                            JOIN "User" u ON u."id" = f."userId" WHERE u."email" = $1), '[]'::jsonb),
@@ -136,8 +171,14 @@ export async function rowsById(
   table: RowTable,
   ids: readonly string[],
 ): Promise<JsonValue> {
+  const secret =
+    table === "User"
+      ? ` || jsonb_build_object('passwordHash', md5(t."passwordHash"))`
+      : table === "Session"
+        ? ` || jsonb_build_object('tokenHash', md5(t."tokenHash"))`
+        : "";
   const result = await side.query<{ row: JsonValue }>(
-    `SELECT to_jsonb(t) AS row FROM "${table}" t WHERE t."id" = ANY($1::uuid[]) ORDER BY t."id"`,
+    `SELECT to_jsonb(t)${secret} AS row FROM "${table}" t WHERE t."id" = ANY($1::uuid[]) ORDER BY t."id"`,
     [ids],
   );
   return result.rows.map((row) => row.row);
@@ -207,18 +248,45 @@ export async function insertSession(
   return id;
 }
 
-/** A non-reserved slug plus a Form on it. The slug row is permanent by design (database trigger). */
+// FormSlug rows can never be deleted (database trigger), so the tests reuse a small fixed pool of
+// non-reserved slugs. A slug is free when no Form points at it, which is the case again after the
+// demo user (and its forms) is deleted. The table therefore stops growing after the first run.
+const EXTRA_SLUG_POOL = [
+  "seed-test-extra-1",
+  "seed-test-extra-2",
+  "seed-test-extra-3",
+  "seed-test-extra-4",
+] as const;
+
+async function freeExtraSlugId(side: pg.Client): Promise<string> {
+  for (const slug of EXTRA_SLUG_POOL) {
+    await side.query(
+      `INSERT INTO "FormSlug" ("id", "slug", "reserved") VALUES ($1, $2, false) ON CONFLICT ("slug") DO NOTHING`,
+      [randomUUID(), slug],
+    );
+  }
+  const result = await side.query<{ id: string }>(
+    `SELECT s."id" FROM "FormSlug" s
+      WHERE s."slug" = ANY($1::text[])
+        AND NOT EXISTS (SELECT 1 FROM "Form" f WHERE f."formSlugId" = s."id")
+      ORDER BY s."slug" LIMIT 1`,
+    [EXTRA_SLUG_POOL],
+  );
+  const id = result.rows[0]?.id;
+  if (id === undefined) {
+    throw new Error("No free test slug left in the pool; a test leaked forms");
+  }
+  return id;
+}
+
+/** A Form on a free pooled non-reserved slug. */
 export async function insertExtraForm(
   side: pg.Client,
   userId: string,
   status: "DRAFT" | "PUBLISHED" = "DRAFT",
 ): Promise<string> {
-  const slugId = randomUUID();
+  const slugId = await freeExtraSlugId(side);
   const formId = randomUUID();
-  await side.query(
-    `INSERT INTO "FormSlug" ("id", "slug", "reserved") VALUES ($1, $2, false)`,
-    [slugId, `seed-test-${slugId}`],
-  );
   await side.query(
     `INSERT INTO "Form" ("id", "userId", "formSlugId", "title", "status", "thankYouMessage", "updatedAt")
      VALUES ($1, $2, $3, 'Extra form', $4::"FormStatus", 'Thanks', NOW())`,
