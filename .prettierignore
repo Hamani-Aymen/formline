@@ -1,0 +1,3 @@
+# Hand-aligned verification tables with long evidence cells. Prettier would pad every row of a
+# table to its widest cell and turn a small evidence edit into a diff of the whole table.
+docs/ai/M1-verification.md
