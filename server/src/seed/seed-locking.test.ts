@@ -8,8 +8,8 @@ import {
   deleteDemoUser,
   demoSnapshot,
   demoPasswordHash,
-  errorDiagnostics,
   insertUser,
+  postgresErrorCode,
   setDemoPasswordHash,
   slugRows,
   waitForSeedLockWait,
@@ -48,9 +48,14 @@ beforeEach(async () => {
   await deleteDemoUser(probe);
 });
 
+const startedSeeds: Promise<unknown>[] = [];
+
 afterEach(async () => {
-  // A failed test must not leave the holder inside a transaction holding locks.
+  // A failed test must not leave the holder inside a transaction holding locks. Rolling back
+  // releases any seed still blocked, and every started seed is awaited so it cannot keep writing
+  // while the next test resets the demo data.
   await holder.query("ROLLBACK");
+  await Promise.allSettled(startedSeeds.splice(0));
 });
 
 function startSeed(client: PrismaClient, options?: SeedOptions): { promise: Promise<SeedResult>; state: { settled: boolean } } {
@@ -60,6 +65,7 @@ function startSeed(client: PrismaClient, options?: SeedOptions): { promise: Prom
   });
   // The caller awaits `promise` later. This keeps an early rejection from being unhandled.
   promise.catch(() => undefined);
+  startedSeeds.push(promise);
   return { promise, state };
 }
 
@@ -207,7 +213,9 @@ describe("lock timeout", () => {
     );
 
     expect(failure).toBeDefined();
-    expect(errorDiagnostics(failure)).toMatch(/55P03|lock timeout/u);
+    // Observed shape (Prisma 7.10.1 + adapter-pg): PrismaClientKnownRequestError P2010 whose
+    // meta.driverAdapterError.cause.code is the PostgreSQL SQLSTATE.
+    expect(postgresErrorCode(failure)).toBe("55P03");
     await release();
     expect(await demoSnapshot(probe)).toEqual(before);
   });
@@ -261,10 +269,29 @@ describe("stale state redo", () => {
 });
 
 describe("concurrent seeds", () => {
+  /**
+   * Holds the first reserved slug lock, starts both seeds, and waits until PostgreSQL shows two seed
+   * connections blocked at the same time. Only then is the lock released, so the two seed
+   * transactions provably overlapped and had to serialize.
+   */
+  async function runTwoOverlappingSeeds(): Promise<SeedResult[]> {
+    await holdSlug("beta-waitlist");
+    const first = startSeed(prisma);
+    const second = startSeed(secondPrisma);
+    await waitForSeedLockWait(probe, 2);
+    expect(first.state.settled).toBe(false);
+    expect(second.state.settled).toBe(false);
+    await release();
+    return Promise.all([first.promise, second.promise]);
+  }
+
   it("concurrent first run: no demo user, both resolve, one demo user, one form per reserved slug", async () => {
-    const results = await Promise.all([runSeed(prisma), runSeed(secondPrisma)]);
+    const results = await runTwoOverlappingSeeds();
 
     expect(results.filter((result) => result.userCreated)).toHaveLength(1);
+    // Both read "no demo user" before the transaction. The one that waited then found the user
+    // created by the other, rolled back and redid the check.
+    expect(results.map((result) => result.attempts).sort()).toEqual([1, 2]);
     expect(await demoUserCount()).toBe(1);
     const forms = await probe.query<{ slug: string; n: string }>(
       `SELECT s."slug", count(f."id") AS n FROM "FormSlug" s LEFT JOIN "Form" f ON f."formSlugId" = s."id"
@@ -284,8 +311,10 @@ describe("concurrent seeds", () => {
       `DELETE FROM "Form" WHERE "formSlugId" IN (SELECT "id" FROM "FormSlug" WHERE "slug" = 'beta-waitlist')`,
     );
 
-    await Promise.all([runSeed(prisma), runSeed(secondPrisma)]);
+    const results = await runTwoOverlappingSeeds();
 
+    // The demo user already exists and conforms, so neither seed needs a stale-state redo.
+    expect(results.map((result) => result.attempts)).toEqual([1, 1]);
     expect(await formContent("product-feedback-survey")).toEqual(intactBefore);
     expect(await slugRows(probe)).toEqual(slugsBefore);
 
