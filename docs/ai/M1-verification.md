@@ -14,18 +14,19 @@ Each module is reviewed on its own. Milestone 1 then gets one final review of th
 
 | Check                                    | Module | Expected result                                                                                                                                                | Actual result | Evidence | PASS/FAIL |
 | ---------------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------- | -------- | --------- |
-| Health                                   | 1      | `GET /api/health` reports process readiness and DB connectivity                                                                                                |               |          |           |
+| Health | 1 | `GET /api/health` reports process readiness and DB connectivity: `200` when the database answers, `503` `{"status":"error","database":"down"}` within the 5 s connection timeout when it does not |  |  |  |
 | Prisma config                            | 1      | `npx prisma generate` loads `server/prisma7.config.ts`                                                                                                         |               |          |           |
 | Argon2 install                           | 1      | `argon2@0.45.3` installs and hashes on Node 26.15.1 locally and in Docker                                                                                      |               |          |           |
-| Docker runtime                           | 1      | Image runs as non-root, generates the Prisma client during build, and `HEALTHCHECK` hits `GET /api/health`                                                     |               |          |           |
+| Docker runtime | 1 | Image runs as non-root, generates the Prisma client during build, and `HEALTHCHECK` hits `GET /api/health` on the container `PORT` (checked on `3000` and on a non-default `PORT`) |  |  |  |
 | Generated client ignore                  | 1      | `server/generated/` is ignored by git                                                                                                                          |               |          |           |
 | Slug namespace                           | 1      | Inserting a duplicate `FormSlug.slug` fails at the database                                                                                                    |               |          |           |
 | Form slug link                           | 1      | Inserting a `Form` without `formSlugId` fails; each form points at exactly one `FormSlug`; `FormSlug` has no `formId`                                          |               |          |           |
-| FormSlug never deleted                   | 1      | Deleting a `Form` leaves its `FormSlug` row; deleting a referenced or unlinked `FormSlug` fails; `TRUNCATE` on `FormSlug` fails                                |               |          |           |
+| FormSlug never deleted | 1 | Deleting a `Form` or its owner `User` leaves the `FormSlug` row; deleting a referenced or unlinked `FormSlug` is rejected by the delete trigger. The applied database has an enabled statement-level `BEFORE TRUNCATE` trigger on `public."FormSlug"` backed by the rejecting function, verified by `pg_catalog` inspection. Tests and checks never execute `TRUNCATE` |  |  |  |
 | FormSlug reserved check                  | 1      | Canonical slugs with `reserved = false` fail; any other slug with `reserved = true` fails                                                                      |               |          |           |
 | FormSlug immutable                       | 1      | Updating `FormSlug.slug` or `FormSlug.reserved` to a different value fails; an upsert that writes the same values succeeds                                     |               |          |           |
-| FormSlug migration                       | 1      | Hand-written migration applies on empty PostgreSQL 16; `FormSlug` reject triggers and the reserved-slug `CHECK` exist afterwards                               |               |          |           |
-| CI database                              | 1      | API tests use one disposable PostgreSQL 16 database per CI run, unique test data, and never `TRUNCATE`                                                         |               |          |           |
+| FormSlug migration | 1 | Hand-written migration applies on empty PostgreSQL 16 with no drift against `schema.prisma`; the three `FormSlug` triggers (table, timing, event, enabled state) and the validated reserved-slug `CHECK` exist afterwards |  |  |  |
+| CI database | 1 | API tests use one disposable PostgreSQL 16 database per CI run named `formline_test`, unique test data, and never `TRUNCATE` |  |  |  |
+| Test database guard | 1 | Tests refuse to run unless `TEST_DATABASE_URL` names a database called `formline_test`. There is no bypass flag. The development database is never written by tests |  |  |  |
 | CI extras                                | 1      | CI runs `npm audit` and gitleaks; Dependabot config and PR template exist                                                                                      |               |          |           |
 | Typecheck, lint, test, build             | 1      | All four commands succeed for the module 1 scaffold                                                                                                            |               |          |           |
 | Shared password helper                   | 2      | Module 2 writes one helper for NFC, Argon2id hashing, and password verification; seed uses it for the demo password                                            |               |          |           |
@@ -81,11 +82,11 @@ Each module is reviewed on its own. Milestone 1 then gets one final review of th
 
 ## Owner commands
 
-Do not treat these as already run. Working directories are noted per command.
+Do not treat these as already run. Use Node `26.15.1` (`node -v` must print `v26.15.1`). Tests write permanent `FormSlug` rows, so they only run against a database named `formline_test`. Reset that database with `prisma migrate reset` when it accumulates test data.
 
-Confirm published pins:
+Confirm published pins (any directory):
 
-```bash
+```powershell
 npm view @prisma/client@7.10.1 version
 npm view prisma@7.10.1 version
 npm view @prisma/adapter-pg@7.10.1 version
@@ -95,35 +96,40 @@ npm view @angular/core@22.3.4 version
 npm view argon2@0.45.3 version
 npm view pg@8.23.1 version
 npm view dotenv@18.0.10 version
-npm view prisma dist-tags
-npm view express dist-tags
 docker pull node:26.15.1-bookworm-slim
 ```
 
-Module 1 scaffold commands. Do not treat them as already run. Actual result and PASS/FAIL stay empty until the owner executes each check.
-
-Create lockfiles first. `npm ci` needs those lockfiles.
-
-Working directory: `c:\dev\formline\server`
+One-time setup, repository root. `.env` is gitignored; Prisma and the server read the repository-root `.env` only:
 
 ```powershell
-npm install --save-exact
+Copy-Item .env.example .env
+docker compose up -d db
+docker compose exec -T db psql -U formline -d formline -c "CREATE DATABASE formline_test"
+```
+
+Server, working directory `server/`:
+
+```powershell
+npm ci
+npx prisma -v
 npx prisma generate
-```
-
-Working directory: `c:\dev\formline\client`
-
-```powershell
-npm install --save-exact
-```
-
-Apply migrations only after PostgreSQL 16 is running and `DATABASE_URL` is set. Working directory: `c:\dev\formline\server`
-
-```powershell
 npx prisma migrate deploy
+$env:DATABASE_URL = "postgresql://formline:formline@localhost:5432/formline_test"; npx prisma migrate deploy; Remove-Item Env:DATABASE_URL
+npx prisma migrate diff --from-config-datasource --to-schema prisma/schema.prisma --exit-code
+npm run typecheck
+npm run lint
+npm test
+npm run build
+npm ls prisma @prisma/client @prisma/adapter-pg pg argon2
+npm audit
 ```
 
-Then, from each package directory:
+- `npx prisma -v` must show `7.10.1` and `Loaded Prisma config from prisma7.config.ts`.
+- `prisma generate` needs `DATABASE_URL`; create `.env` first.
+- `migrate diff` exits `0` when the migrated database matches `schema.prisma`.
+- To reset test data: `$env:DATABASE_URL = "<formline_test url>"; npx prisma migrate reset --force; Remove-Item Env:DATABASE_URL`.
+
+Client, working directory `client/`. The client `npm test` is a placeholder echo. Record it as N/A, never as PASS:
 
 ```powershell
 npm ci
@@ -131,25 +137,25 @@ npm run typecheck
 npm run lint
 npm test
 npm run build
+npm audit
 ```
 
-Docker, working directory `c:\dev\formline`:
+Docker, repository root, with `docker compose up -d db` running:
 
 ```powershell
 docker build -t formline-m1 .
-docker run --rm -e DATABASE_URL=postgresql://formline:formline@host.docker.internal:5432/formline -p 3000:3000 formline-m1
+docker run -d --name formline-m1 --network formline_default -e DATABASE_URL=postgresql://formline:formline@db:5432/formline -p 127.0.0.1:3000:3000 formline-m1
+docker logs formline-m1
+curl.exe -i http://127.0.0.1:3000/api/health
+docker inspect --format '{{.State.Health.Status}}' formline-m1
+docker exec formline-m1 id
+docker exec formline-m1 node -e "import('argon2').then(async (a)=>{const h=await a.hash('image-check',{type:a.argon2id,memoryCost:19456,timeCost:2,parallelism:1});console.log(h.slice(0,32), await a.verify(h,'image-check'))})"
+docker rm -f formline-m1
 ```
 
-Then request `GET http://localhost:3000/api/health`.
+Repeat the run with `-e PORT=10000 -p 127.0.0.1:10000:10000` and confirm `/api/health` and the Docker health status on that port. Read the container logs before the health response: "listening" alone is not a health result.
 
-Empty PostgreSQL 16 apply, working directory `c:\dev\formline\server`:
-
-```powershell
-npx prisma migrate deploy
-```
-
-Confirm afterwards that `FormSlug_reserved_matches_canonical_slugs`, `form_slug_immutable`, `form_slug_no_delete`, and `form_slug_no_truncate` exist.
-
+`FormSlug` trigger and `CHECK` evidence comes from the `pg_catalog` assertions in `server/src/form-slug.test.ts`. Nothing in the repository executes `TRUNCATE`.
 ## Deferred to later milestones
 
 Milestone 1 has auth routes only. These checks wait until the matching endpoints exist:
