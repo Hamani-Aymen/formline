@@ -1,0 +1,59 @@
+import { describe, expect, it } from "vitest";
+import { readEnv, trustProxySetting } from "./env.js";
+
+const DATABASE_URL = "postgresql://unused:unused@localhost:5432/unused";
+
+describe("readEnv", () => {
+  it("applies local defaults", () => {
+    const env = readEnv({ DATABASE_URL });
+    expect(env.NODE_ENV).toBe("development");
+    expect(env.PORT).toBe(3000);
+    expect(env.CLIENT_ORIGIN).toBe("http://localhost:4200");
+    expect(env.TRUST_PROXY_HOPS).toBe("false");
+  });
+
+  it("defaults TRUST_PROXY_HOPS to 1 in production only", () => {
+    expect(readEnv({ DATABASE_URL, NODE_ENV: "production" }).TRUST_PROXY_HOPS).toBe("1");
+    expect(readEnv({ DATABASE_URL, NODE_ENV: "test" }).TRUST_PROXY_HOPS).toBe("false");
+  });
+
+  it("lets an explicit TRUST_PROXY_HOPS win in every environment", () => {
+    expect(readEnv({ DATABASE_URL, NODE_ENV: "production", TRUST_PROXY_HOPS: "false" }).TRUST_PROXY_HOPS).toBe(
+      "false",
+    );
+    expect(readEnv({ DATABASE_URL, NODE_ENV: "development", TRUST_PROXY_HOPS: "2" }).TRUST_PROXY_HOPS).toBe("2");
+  });
+
+  it("coerces PORT and rejects bad values", () => {
+    expect(readEnv({ DATABASE_URL, PORT: "10000" }).PORT).toBe(10000);
+    expect(() => readEnv({ DATABASE_URL, PORT: "0" })).toThrow();
+    expect(() => readEnv({ DATABASE_URL, PORT: "abc" })).toThrow();
+  });
+
+  it("requires DATABASE_URL and a valid CLIENT_ORIGIN and NODE_ENV", () => {
+    expect(() => readEnv({})).toThrow();
+    expect(() => readEnv({ DATABASE_URL: "" })).toThrow();
+    expect(() => readEnv({ DATABASE_URL, CLIENT_ORIGIN: "not a url" })).toThrow();
+    expect(() => readEnv({ DATABASE_URL, NODE_ENV: "staging" })).toThrow();
+  });
+});
+
+describe("trustProxySetting", () => {
+  it("maps false and 0 to false", () => {
+    expect(trustProxySetting("false")).toBe(false);
+    expect(trustProxySetting("0")).toBe(false);
+  });
+
+  it("maps positive integers to a hop count", () => {
+    expect(trustProxySetting("1")).toBe(1);
+    expect(trustProxySetting("3")).toBe(3);
+  });
+
+  it("rejects everything else", () => {
+    for (const value of ["", "true", "-1", "1.5", "abc", " 1"]) {
+      expect(() => trustProxySetting(value), `value ${JSON.stringify(value)}`).toThrow(
+        "TRUST_PROXY_HOPS must be false or a positive integer",
+      );
+    }
+  });
+});
