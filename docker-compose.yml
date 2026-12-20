@@ -6,7 +6,9 @@ services:
       POSTGRES_PASSWORD: formline
       POSTGRES_DB: formline
     ports:
-      - "5432:5432"
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - formline_pgdata:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U formline -d formline"]
       interval: 5s
@@ -24,7 +26,10 @@ services:
       CLIENT_ORIGIN: http://localhost:4200
       TRUST_PROXY_HOPS: "false"
     ports:
-      - "3000:3000"
+      - "127.0.0.1:3000:3000"
     depends_on:
       db:
         condition: service_healthy
+
+volumes:
+  formline_pgdata:
