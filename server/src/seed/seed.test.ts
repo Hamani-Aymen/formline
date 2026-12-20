@@ -34,9 +34,16 @@ import {
   slugRows,
 } from "../testing/seed-harness.js";
 import { requireTestDatabaseUrl } from "../testing/test-database.js";
-import { SeedIntegrityError } from "./errors.js";
-import { CANONICAL_FORMS, DEMO_PASSWORD } from "./fixtures.js";
+import { SeedIntegrityError, SeedSettingsError } from "./errors.js";
+import {
+  buildFieldsSnapshot,
+  CANONICAL_FORMS,
+  DEMO_EMAIL,
+  DEMO_NAME,
+  DEMO_PASSWORD,
+} from "./fixtures.js";
 import { runSeed } from "./run-seed.js";
+import { seedTransaction } from "./seed-transaction.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
@@ -192,30 +199,129 @@ describe("seed idempotency", () => {
     expect(await demoCounts()).toEqual(firstCounts);
   });
 
-  it("stores canonical field ids and seedKeys, and restored submissions reference only those field ids", async () => {
+  it("stores each canonical form's own fields, answers and snapshots exactly as the fixtures define them", async () => {
     await runSeed(prisma);
-    const result = await side.query<{ id: string; seedKey: string }>(
-      `SELECT ff."id", ff."seedKey" FROM "FormField" ff JOIN "Form" f ON f."id" = ff."formId"
-        JOIN "User" u ON u."id" = f."userId" WHERE u."email" = 'demo@formline.app'`,
-    );
-    const expected = new Map(
-      CANONICAL_FORMS.flatMap((form) =>
-        form.fields.map((field) => [field.id, field.seedKey] as const),
-      ),
-    );
-    expect(new Map(result.rows.map((row) => [row.id, row.seedKey]))).toEqual(
-      expected,
-    );
 
-    const answers = await side.query<{ keys: string[] }>(
-      `SELECT array(SELECT jsonb_object_keys(s."answers")) AS keys FROM "Submission" s
-         JOIN "Form" f ON f."id" = s."formId" JOIN "User" u ON u."id" = f."userId" WHERE u."email" = 'demo@formline.app'`,
-    );
-    for (const row of answers.rows) {
-      for (const key of row.keys) {
-        expect(expected.has(key)).toBe(true);
+    for (const fixture of CANONICAL_FORMS) {
+      const form = await side.query<{
+        title: string;
+        description: string | null;
+        status: string;
+        thankYouMessage: string;
+      }>(
+        `SELECT f."title", f."description", f."status", f."thankYouMessage" FROM "Form" f
+           JOIN "FormSlug" s ON s."id" = f."formSlugId" WHERE s."slug" = $1`,
+        [fixture.slug],
+      );
+      expect(form.rows, fixture.slug).toEqual([
+        {
+          title: fixture.title,
+          description: fixture.description,
+          status: "PUBLISHED",
+          thankYouMessage: fixture.thankYouMessage,
+        },
+      ]);
+
+      const fields = await side.query<{
+        id: string;
+        seedKey: string;
+        type: string;
+        label: string;
+        placeholder: string | null;
+        required: boolean;
+        options: string[] | null;
+        order: number;
+      }>(
+        `SELECT ff."id", ff."seedKey", ff."type", ff."label", ff."placeholder", ff."required", ff."options", ff."order"
+           FROM "FormField" ff JOIN "Form" f ON f."id" = ff."formId" JOIN "FormSlug" s ON s."id" = f."formSlugId"
+          WHERE s."slug" = $1 ORDER BY ff."order"`,
+        [fixture.slug],
+      );
+      const expectedFields = [...fixture.fields]
+        .sort((a, b) => a.order - b.order)
+        .map((field) => ({
+          id: field.id,
+          seedKey: field.seedKey,
+          type: field.type,
+          label: field.label,
+          placeholder: field.placeholder,
+          required: field.required,
+          options: field.options === null ? null : [...field.options],
+          order: field.order,
+        }));
+      expect(fields.rows, fixture.slug).toEqual(expectedFields);
+
+      const fieldIdsOfThisForm = new Set(fields.rows.map((row) => row.id));
+      const expectedSnapshot = JSON.parse(
+        JSON.stringify(buildFieldsSnapshot(fixture.fields)),
+      ) as unknown;
+      const submissions = await side.query<{
+        seedKey: string;
+        answers: Record<string, unknown>;
+        fieldsSnapshot: unknown;
+        submittedAt: Date;
+      }>(
+        // "submittedAt" is TIMESTAMP(3) without a time zone that Prisma writes as UTC. The pg driver
+        // would read it in the machine's local zone, so it is converted explicitly.
+        `SELECT sub."seedKey", sub."answers", sub."fieldsSnapshot", (sub."submittedAt" AT TIME ZONE 'UTC') AS "submittedAt" FROM "Submission" sub
+           JOIN "Form" f ON f."id" = sub."formId" JOIN "FormSlug" s ON s."id" = f."formSlugId"
+          WHERE s."slug" = $1 ORDER BY sub."seedKey"`,
+        [fixture.slug],
+      );
+      expect(
+        submissions.rows.map((row) => row.seedKey),
+        fixture.slug,
+      ).toEqual(
+        fixture.submissions.map((submission) => submission.seedKey).sort(),
+      );
+      for (const row of submissions.rows) {
+        const expected = fixture.submissions.find(
+          (submission) => submission.seedKey === row.seedKey,
+        );
+        expect(row.answers, row.seedKey).toEqual(expected?.answers);
+        expect(row.submittedAt, row.seedKey).toEqual(expected?.submittedAt);
+        expect(row.fieldsSnapshot, row.seedKey).toEqual(expectedSnapshot);
+        for (const answerKey of Object.keys(row.answers)) {
+          expect(
+            fieldIdsOfThisForm.has(answerKey),
+            `${row.seedKey} answers ${answerKey}, which is not a field of ${fixture.slug}`,
+          ).toBe(true);
+        }
       }
     }
+  });
+
+  it("restores a canonical form's description and thank-you message", async () => {
+    await runSeed(prisma);
+    await side.query(
+      `UPDATE "Form" SET "description" = 'Edited description', "thankYouMessage" = 'Edited thanks'
+        WHERE "formSlugId" IN (SELECT "id" FROM "FormSlug" WHERE "reserved")`,
+    );
+
+    await runSeed(prisma);
+
+    const forms = await side.query<{ slug: string; description: string | null; thankYouMessage: string }>(
+      `SELECT s."slug", f."description", f."thankYouMessage" FROM "Form" f JOIN "FormSlug" s ON s."id" = f."formSlugId"
+        WHERE s."reserved" ORDER BY s."slug"`,
+    );
+    expect(forms.rows).toEqual(
+      [...CANONICAL_FORMS]
+        .sort((a, b) => (a.slug < b.slug ? -1 : 1))
+        .map((fixture) => ({
+          slug: fixture.slug,
+          description: fixture.description,
+          thankYouMessage: fixture.thankYouMessage,
+        })),
+    );
+  });
+
+  it("creates the demo user with the fixture name", async () => {
+    await runSeed(prisma);
+    const result = await side.query<{ name: string }>(
+      `SELECT "name" FROM "User" WHERE "email" = $1`,
+      [DEMO_EMAIL],
+    );
+    expect(result.rows).toEqual([{ name: DEMO_NAME }]);
   });
 });
 
@@ -322,6 +428,27 @@ describe("demo password and sessions", () => {
     await expect(verifyPassword(hash, DEMO_PASSWORD)).resolves.toBe(true);
   });
 
+  it("deletes only the demo user's sessions when it replaces the hash; another user's session survives", async () => {
+    await runSeed(prisma);
+    const demoId = await demoUserId(side);
+    const demoSessionId = await insertSession(side, demoId);
+    const otherId = await otherUser();
+    const otherSessionId = await insertSession(side, otherId);
+    const otherSessionBefore = await rowsById(side, "Session", [otherSessionId]);
+    await setDemoPasswordHash(
+      side,
+      await hashPassword("A-completely-different-password"),
+    );
+
+    const result = await runSeed(prisma);
+
+    expect(result.passwordReplaced).toBe(true);
+    expect(await rowsById(side, "Session", [demoSessionId])).toHaveLength(0);
+    expect(await rowsById(side, "Session", [otherSessionId])).toEqual(
+      otherSessionBefore,
+    );
+  });
+
   async function expectReplaced(storedHash: string): Promise<void> {
     await runSeed(prisma);
     const userId = await demoUserId(side);
@@ -422,6 +549,16 @@ describe("transaction isolation harness", () => {
     await expect(runSeed(prisma)).resolves.toMatchObject({ userCreated: true });
   });
 
+  it("fails its own isolation assertion when the transaction is not Read Committed (negative control)", async () => {
+    const replacement = await hashPassword(DEMO_PASSWORD);
+    // No isolationLevel here, so the repeatable-read default of this client applies.
+    await expect(
+      prisma.$transaction((tx) =>
+        seedTransaction(tx, { exists: false, replacement }, 25_000),
+      ),
+    ).rejects.toBeInstanceOf(SeedSettingsError);
+  });
+
   it("reports lock_timeout in milliseconds in pg_settings after set_config", async () => {
     await side.query("BEGIN");
     try {
@@ -441,8 +578,10 @@ describe("transaction isolation harness", () => {
 
 describe("runSeed options", () => {
   it("rejects invalid lockTimeoutMs before opening any transaction", async () => {
-    // No connection is ever opened: validation happens first.
+    // Validation happens first: neither the pre-transaction read nor the transaction is attempted.
     const unused = createPrismaClient(requireTestDatabaseUrl());
+    const findUnique = vi.spyOn(unused.user, "findUnique");
+    const transaction = vi.spyOn(unused, "$transaction");
     try {
       for (const value of [
         0,
@@ -456,6 +595,8 @@ describe("runSeed options", () => {
           runSeed(unused, { lockTimeoutMs: value }),
         ).rejects.toBeInstanceOf(RangeError);
       }
+      expect(findUnique).not.toHaveBeenCalled();
+      expect(transaction).not.toHaveBeenCalled();
     } finally {
       await unused.$disconnect();
     }
