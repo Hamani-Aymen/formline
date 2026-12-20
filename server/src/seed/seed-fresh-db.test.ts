@@ -1,10 +1,15 @@
 import type pg from "pg";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
-import { createPrismaClient } from "../db.js";
-import { createSideClient, slugRows } from "../testing/seed-harness.js";
+import type { PrismaClient } from "../../generated/prisma/client.js";
+import {
+  createRepeatableReadClient,
+  createSideClient,
+  slugRows,
+  waitForSeedLockWait,
+} from "../testing/seed-harness.js";
 import { requireTestDatabaseUrl } from "../testing/test-database.js";
 import { DEMO_EMAIL } from "./fixtures.js";
-import { runSeed } from "./run-seed.js";
+import { runSeed, type SeedResult } from "./run-seed.js";
 
 vi.setConfig({ testTimeout: 120_000, hookTimeout: 120_000 });
 
@@ -23,6 +28,24 @@ describe.skipIf(!ENABLED)("first-ever seed on a fresh database", () => {
   async function reservedSlugs(): Promise<SlugRow[]> {
     const result = await side.query<SlugRow>(`SELECT "id", "slug", "reserved" FROM "FormSlug" ORDER BY "slug"`);
     return result.rows;
+  }
+
+  async function raceBlockedSeeds(first: PrismaClient, second: PrismaClient): Promise<SeedResult[]> {
+    await side.query("BEGIN");
+    try {
+      await side.query(`LOCK TABLE "FormSlug" IN SHARE ROW EXCLUSIVE MODE`);
+      const firstRun = runSeed(first);
+      const secondRun = runSeed(second);
+      // A rejection before the await below must not be reported as unhandled.
+      firstRun.catch(() => undefined);
+      secondRun.catch(() => undefined);
+      await waitForSeedLockWait(side, 2);
+      await side.query("COMMIT");
+      return await Promise.all([firstRun, secondRun]);
+    } finally {
+      // After COMMIT this is a harmless "no transaction in progress" warning, not an error.
+      await side.query("ROLLBACK");
+    }
   }
 
   beforeAll(async () => {
@@ -45,12 +68,16 @@ describe.skipIf(!ENABLED)("first-ever seed on a fresh database", () => {
   });
 
   it("creates both reserved slugs once, with UUIDv7 ids, and keeps them across later seeds", async () => {
-    const first = createPrismaClient(requireTestDatabaseUrl());
-    const second = createPrismaClient(requireTestDatabaseUrl());
+    const first = createRepeatableReadClient();
+    const second = createRepeatableReadClient();
     try {
-      // Fixed insert order means two concurrent first-ever seeds cannot deadlock.
-      const results = await Promise.all([runSeed(first), runSeed(second)]);
+      // The table is empty, so there is no row to lock. A table lock that conflicts with INSERT
+      // blocks both seeds at their first statement. Once PostgreSQL shows two blocked seed
+      // connections, releasing it makes the two first-ever seeds race for real.
+      const results = await raceBlockedSeeds(first, second);
       expect(results.filter((result) => result.userCreated)).toHaveLength(1);
+      // Both read "no demo user" first. The one that lost the race redid the check.
+      expect(results.map((result) => result.attempts).sort()).toEqual([1, 2]);
 
       const created = await reservedSlugs();
       expect(created.map((row) => ({ slug: row.slug, reserved: row.reserved }))).toEqual([
