@@ -16,6 +16,12 @@ services:
         value: production
       - key: TRUST_PROXY_HOPS
         value: "1"
+      # The service's own public URL: Express and Angular share one origin in production.
+      - key: CLIENT_ORIGIN
+        fromService:
+          type: web
+          name: formline
+          envVarKey: RENDER_EXTERNAL_URL
       - key: DATABASE_URL
         fromDatabase:
           name: formline-db

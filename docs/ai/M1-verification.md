@@ -155,7 +155,7 @@ Docker, repository root, with `docker compose up -d db` running:
 
 ```powershell
 docker build -t formline-m1 .
-docker run -d --name formline-m1 --network formline_default -e DATABASE_URL=postgresql://formline:formline@db:5432/formline -p 127.0.0.1:3000:3000 formline-m1
+docker run -d --name formline-m1 --network formline_default -e DATABASE_URL=postgresql://formline:formline@db:5432/formline -e CLIENT_ORIGIN=http://127.0.0.1:3000 -p 127.0.0.1:3000:3000 formline-m1
 docker logs formline-m1
 curl.exe -i http://127.0.0.1:3000/api/health
 docker inspect --format '{{.State.Health.Status}}' formline-m1
@@ -164,7 +164,7 @@ docker exec formline-m1 node -e "import('argon2').then(async (a)=>{const h=await
 docker rm -f formline-m1
 ```
 
-Repeat the run with `-e PORT=10000 -p 127.0.0.1:10000:10000` and confirm `/api/health` and the Docker health status on that port. Read the container logs before the health response: "listening" alone is not a health result.
+`CLIENT_ORIGIN` is required when `NODE_ENV=production` (the image default) and must be a bare origin (scheme, host, optional port, no path). Repeat the run with `-e PORT=10000 -e CLIENT_ORIGIN=http://127.0.0.1:10000 -p 127.0.0.1:10000:10000` and confirm `/api/health` and the Docker health status on that port. Read the container logs before the health response: "listening" alone is not a health result.
 
 `FormSlug` trigger and `CHECK` evidence comes from the `pg_catalog` assertions in `server/src/form-slug.test.ts`. Nothing in the repository executes `TRUNCATE`.
 

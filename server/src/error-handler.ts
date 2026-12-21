@@ -1,40 +1,27 @@
 import type { NextFunction, Request, Response } from "express";
-
-// Placeholder error bodies. The API error envelope is decided in Module 3.
-const CLIENT_ERROR_CODES: Readonly<Record<number, string>> = {
-  400: "BAD_REQUEST",
-  413: "PAYLOAD_TOO_LARGE",
-};
-
-function clientErrorStatus(err: unknown): number | undefined {
-  if (typeof err !== "object" || err === null) {
-    return undefined;
-  }
-  const status = "status" in err ? err.status : "statusCode" in err ? err.statusCode : undefined;
-  if (typeof status === "number" && Number.isInteger(status) && status >= 400 && status < 500) {
-    return status;
-  }
-  return undefined;
-}
+import { ApiError, internalError, sendError } from "./api-error.js";
+import { getRequestId } from "./request-id.js";
 
 function errorName(err: unknown): string {
   return err instanceof Error ? err.name : typeof err;
 }
 
+// Strict classification (plan 4.3): only ApiError instances become client errors.
+// Anything else, including objects that merely carry a `status`, is a 500. The auth-route
+// body parser adapter converts its own errors into ApiError before they reach this handler.
 export function errorHandler(err: unknown, req: Request, res: Response, next: NextFunction): void {
   if (res.headersSent) {
     next(err);
     return;
   }
 
-  const status = clientErrorStatus(err);
-  if (status !== undefined) {
-    res.status(status).json({ error: CLIENT_ERROR_CODES[status] ?? "REQUEST_ERROR" });
+  if (err instanceof ApiError) {
+    sendError(res, err);
     return;
   }
 
-  // Redacted diagnostic: method, path (no query string) and error class only.
+  // Redacted diagnostic: method, path (no query string), error class and request id only.
   // Never log the error message, request headers, cookies, or body.
-  console.error(`Unhandled error on ${req.method} ${req.path}: ${errorName(err)}`);
-  res.status(500).json({ error: "INTERNAL_ERROR" });
+  console.error(`Unhandled error on ${req.method} ${req.path}: ${errorName(err)} (request ${getRequestId(res)})`);
+  sendError(res, internalError());
 }
