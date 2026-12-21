@@ -92,7 +92,7 @@ Confirmed findings are F1 to F16. They include functional defects, configuration
 
 Step 1 status: written and verified by the owner's run in `client/` on 2026-12-21: `npm run typecheck` built, `npm run lint` passed (only the `MODULE_TYPELESS_PACKAGE_JSON` warning, F19, step 5), `npm test` passed (3 files, 51 tests), `npm run build` built (main 246.85 kB raw). Not verified: the manual browser walkthrough (I2, step 6). Step 2 needs its own owner approval.
 
-Terminal commands: see R-D8. Until the owner confirms R-D8, every verification command needs the owner's explicit go.
+Terminal commands: see R-D8 (approved: the owner runs every command).
 
 ## 6. Open questions for the owner (not decided; do not assume)
 
