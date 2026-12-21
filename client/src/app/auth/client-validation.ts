@@ -3,7 +3,8 @@ import { MESSAGES, NO_ERRORS, type FormErrors } from "./error-messages";
 // Lightweight pre-submit checks. They only stop submissions the server would certainly reject,
 // so a failed form never spends the shared rate-limit budget. The server stays authoritative
 // (email grammar, name limits, password blocklist).
-const EMAIL_SHAPE = /^\S+@\S+$/;
+const EMAIL_SHAPE = /^[^\s@]+@[^\s@]+$/;
+const EMAIL_MAX_LENGTH = 254;
 const PASSWORD_MIN_CODE_POINTS = 15;
 const PASSWORD_MAX_CODE_POINTS = 128;
 
@@ -12,7 +13,8 @@ function codePointCount(value: string): number {
 }
 
 function emailMessage(email: string): string | null {
-  return EMAIL_SHAPE.test(email.trim()) ? null : MESSAGES.email;
+  const trimmed = email.trim();
+  return trimmed.length <= EMAIL_MAX_LENGTH && EMAIL_SHAPE.test(trimmed) ? null : MESSAGES.email;
 }
 
 function finish(errors: FormErrors): FormErrors | null {

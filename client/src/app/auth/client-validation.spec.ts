@@ -6,7 +6,17 @@ describe("validateLogin", () => {
     expect(validateLogin("a@example.com", "x")).toBeNull();
   });
 
-  it.each(["", "   ", "no-at-sign", "a b@example.com", "@example.com", "a@"])("rejects the email %j", (email) => {
+  it.each([
+    "",
+    "   ",
+    "no-at-sign",
+    "a b@example.com",
+    "@example.com",
+    "a@",
+    "a@@example.com",
+    "a@b@example.com",
+    `${"a".repeat(250)}@b.co`,
+  ])("rejects the email %j", (email) => {
     expect(validateLogin(email, "password")?.email).toBe("Enter a valid email address.");
   });
 
