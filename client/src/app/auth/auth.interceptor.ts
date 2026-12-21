@@ -20,8 +20,10 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   return next(outgoing).pipe(
     catchError((error: unknown) => {
       if (error instanceof HttpErrorResponse && error.status === 401 && !req.context.get(SKIP_SIGNED_OUT_REDIRECT)) {
-        auth.clearUser();
-        void router.navigateByUrl("/login");
+        // Concurrent 401s: only the call that actually signs the user out navigates.
+        if (auth.clearUser()) {
+          void router.navigateByUrl("/login");
+        }
       }
       return throwError(() => error);
     }),
