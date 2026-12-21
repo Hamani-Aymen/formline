@@ -23,8 +23,7 @@
               "outputHashing": "all",
               "optimization": {
                 "scripts": true,
-                "styles": { "minify": true, "inlineCritical": false },
-                "fonts": false
+                "styles": { "minify": true, "inlineCritical": false }
               }
             },
             "development": {
