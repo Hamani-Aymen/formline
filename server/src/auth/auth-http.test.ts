@@ -285,6 +285,10 @@ describe("client address handling (R-D11)", () => {
         expect(response.body.error.code).toBe("INTERNAL_ERROR");
         expect(setCookies(response)).toEqual([]);
         expect(serviceCalls).toBe(0);
+        // The 500 came from the missing address, not from some other failure.
+        expect(consoleError).toHaveBeenCalledWith(
+          expect.stringContaining("MissingClientAddressError"),
+        );
       } finally {
         consoleError.mockRestore();
       }

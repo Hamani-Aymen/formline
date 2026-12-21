@@ -8,7 +8,10 @@ import {
   newSessionTimes,
 } from "./session.js";
 import { createPrismaSessionRepository } from "./session.repository.js";
-import { createPrismaUserRepository } from "./user.repository.js";
+import {
+  createPrismaUserRepository,
+  isUniqueViolation,
+} from "./user.repository.js";
 
 // The repositories talk to real PostgreSQL (`formline_test`): their value is the atomicity and
 // the error classification, which a fake would only restate.
@@ -34,6 +37,14 @@ function newUser(
     passwordHash: "not-used",
     session: { tokenHash, ...newSessionTimes(NOW) },
   };
+}
+
+// The error a promise rejects with, or `undefined` if it resolved (which fails the assertions).
+async function rejectionOf(promise: Promise<unknown>): Promise<unknown> {
+  return promise.then(
+    () => undefined,
+    (error: unknown) => error,
+  );
 }
 
 async function seedUser(): Promise<{ id: string; tokenHash: string }> {
@@ -84,12 +95,14 @@ describe("session repository", () => {
     const other = await seedUser();
     // The delete of the held session has already run when the insert fails on a colliding token
     // hash. Only the transaction brings the held session back.
-    await expect(
+    const failure = await rejectionOf(
       sessions.replaceForLogin(
         { userId: id, tokenHash: other.tokenHash, ...newSessionTimes(NOW) },
         held,
       ),
-    ).rejects.toBeDefined();
+    );
+    // It must be the unique violation of the insert, not some other failure.
+    expect(isUniqueViolation(failure)).toBe(true);
     expect(
       await prisma.session.findUnique({ where: { tokenHash: held } }),
     ).not.toBeNull();
@@ -145,9 +158,10 @@ describe("user repository", () => {
   it("createWithSession does not report a colliding session token as a taken email (F9)", async () => {
     const existing = await seedUser();
     const email = uniqueEmail();
-    await expect(
+    const failure = await rejectionOf(
       users.createWithSession(newUser(email, existing.tokenHash)),
-    ).rejects.toBeDefined();
+    );
+    expect(isUniqueViolation(failure)).toBe(true);
     expect(await prisma.user.findUnique({ where: { email } })).toBeNull();
   });
 });

@@ -17,7 +17,9 @@ export interface NewUserWithSession {
   session: { tokenHash: string; lastSeenAt: Date; expiresAt: Date };
 }
 
-export type CreateUserResult = { kind: "created"; user: UserRecord } | { kind: "email-taken" };
+export type CreateUserResult =
+  | { kind: "created"; user: UserRecord }
+  | { kind: "email-taken" };
 
 export interface UserRepository {
   findByEmail(email: string): Promise<UserWithHash | null>;
@@ -25,7 +27,7 @@ export interface UserRepository {
   createWithSession(input: NewUserWithSession): Promise<CreateUserResult>;
 }
 
-function isUniqueViolation(err: unknown): boolean {
+export function isUniqueViolation(err: unknown): boolean {
   if (typeof err !== "object" || err === null) {
     return false;
   }
@@ -37,7 +39,9 @@ function isUniqueViolation(err: unknown): boolean {
   return cause !== undefined && cause !== err && isUniqueViolation(cause);
 }
 
-export function createPrismaUserRepository(prisma: PrismaClient): UserRepository {
+export function createPrismaUserRepository(
+  prisma: PrismaClient,
+): UserRepository {
   return {
     async findByEmail(email) {
       return prisma.user.findUnique({
@@ -61,7 +65,13 @@ export function createPrismaUserRepository(prisma: PrismaClient): UserRepository
         // Only a taken email is a 409. Any other unique violation is not the caller's mistake:
         // it stays an error (500). The constraint is checked by looking the email up, which does
         // not depend on the shape of the driver's error metadata.
-        if (isUniqueViolation(err) && (await prisma.user.findUnique({ where: { email: input.email }, select: { id: true } })) !== null) {
+        if (
+          isUniqueViolation(err) &&
+          (await prisma.user.findUnique({
+            where: { email: input.email },
+            select: { id: true },
+          })) !== null
+        ) {
           return { kind: "email-taken" };
         }
         throw err;
