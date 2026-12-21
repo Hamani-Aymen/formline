@@ -15,13 +15,16 @@ const env = readEnv({
   CLIENT_ORIGIN: "http://localhost:3000",
 });
 const app = createApp({ $queryRaw: () => Promise.resolve([]) } as unknown as PrismaClient, env, {
+  dummyHash: "unused-in-these-tests",
   staticDir: dir,
 });
 
 beforeAll(() => {
   writeFileSync(join(dir, "index.html"), INDEX);
   mkdirSync(join(dir, "assets"));
-  writeFileSync(join(dir, "main-ABC123.js"), "console.log('x');");
+  writeFileSync(join(dir, "main-ABC12345.js"), "console.log('x');");
+  writeFileSync(join(dir, "favicon.ico"), "icon");
+  writeFileSync(join(dir, "my-documentation.html"), "<p>not fingerprinted</p>");
 });
 
 afterAll(() => {
@@ -44,10 +47,27 @@ describe("static files and SPA fallback", () => {
     }
   });
 
-  it("serves hashed assets as immutable", async () => {
-    const response = await request(app).get("/main-ABC123.js");
+  it("serves fingerprinted assets as immutable", async () => {
+    const response = await request(app).get("/main-ABC12345.js");
     expect(response.status).toBe(200);
     expect(response.headers["cache-control"]).toBe("public, max-age=31536000, immutable");
+  });
+
+  it("revalidates files whose names are not fingerprinted", async () => {
+    for (const path of ["/favicon.ico", "/my-documentation.html"]) {
+      const response = await request(app).get(path);
+      expect(response.status, path).toBe(200);
+      expect(response.headers["cache-control"], path).toBe("no-cache");
+    }
+  });
+
+  it("sends X-Request-Id on API responses only (D1)", async () => {
+    const api = await request(app).get("/api/health");
+    expect(typeof api.headers["x-request-id"]).toBe("string");
+    const asset = await request(app).get("/main-ABC12345.js");
+    expect(asset.headers["x-request-id"]).toBeUndefined();
+    const page = await request(app).get("/dashboard").set("Accept", "text/html");
+    expect(page.headers["x-request-id"]).toBeUndefined();
   });
 
   it("answers a missing asset with the JSON 404, not the SPA shell", async () => {

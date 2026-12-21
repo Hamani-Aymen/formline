@@ -2,12 +2,15 @@ import cookieParser from "cookie-parser";
 import cors from "cors";
 import express, { type Express, type NextFunction, type Request, type Response } from "express";
 import helmet from "helmet";
-import { extname, join } from "node:path";
+import { basename, extname, join } from "node:path";
 import type { PrismaClient } from "../generated/prisma/client.js";
 import { ApiError } from "./api-error.js";
+import { createAuthService, type AuthService } from "./auth/auth.service.js";
 import type { RateLimitOptions } from "./auth/rate-limits.js";
 import { createAuthRouter } from "./auth/routes.js";
-import { createPrismaSessionStore, type SessionStore } from "./auth/session.js";
+import { createPrismaSessionRepository, createPrismaSessionStore } from "./auth/session.repository.js";
+import type { SessionStore } from "./auth/session.js";
+import { createPrismaUserRepository } from "./auth/user.repository.js";
 import { trustProxySetting, type Env } from "./env.js";
 import { errorHandler } from "./error-handler.js";
 import { clientHeaderGuard, noStore, originGuard } from "./guards.js";
@@ -17,14 +20,19 @@ export const HEALTH_TIMEOUT_MS = 4000;
 
 export interface AppOptions {
   healthTimeoutMs?: number;
-  /** Computed once at process start (plan 5.4); the login route reads it for unknown emails. */
-  dummyHash?: string;
+  /**
+   * Computed once at process start (plan 5.4); login verifies against it for unknown emails.
+   * Required, so an app can never be built in a state where login fails after the user lookup.
+   */
+  dummyHash: string;
   /** Overrides the clock for session logic (tests only). */
   now?: () => Date;
   /** Lets tests wrap the session store to drive an interleaving (plan 8.2). */
   wrapSessionStore?: (store: SessionStore) => SessionStore;
   /** Test-only limiter thresholds; defaults are the SPEC values. */
   rateLimits?: RateLimitOptions;
+  /** Test-only: replaces the database-backed auth use cases so HTTP behaviour can be tested without a database. */
+  authService?: AuthService;
   /** Directory of the built Angular app. When set, it is served with an SPA fallback. */
   staticDir?: string;
 }
@@ -59,16 +67,20 @@ function withTimeout<T>(work: Promise<T>, ms: number): Promise<T> {
   });
 }
 
+// Angular's production build fingerprints asset names (`main-ABCD1234.js`). Only those names are
+// safe to cache forever; anything else (index.html, favicon, ...) is revalidated.
+const FINGERPRINTED_ASSET = /-[A-Z0-9]{8}\.[A-Za-z0-9]+$/u;
+
+export function staticCacheControl(filePath: string): string {
+  return FINGERPRINTED_ASSET.test(basename(filePath)) ? "public, max-age=31536000, immutable" : "no-cache";
+}
+
 function mountStatic(app: Express, staticDir: string): void {
   app.use(
     express.static(staticDir, {
       index: false,
       setHeaders: (res, filePath) => {
-        // Hashed build assets are immutable; index.html must always be revalidated.
-        res.setHeader(
-          "Cache-Control",
-          filePath.endsWith("index.html") ? "no-cache" : "public, max-age=31536000, immutable",
-        );
+        res.setHeader("Cache-Control", staticCacheControl(filePath));
       },
     }),
   );
@@ -87,7 +99,7 @@ function mountStatic(app: Express, staticDir: string): void {
   });
 }
 
-export function createApp(prisma: PrismaClient, env: Env, options: AppOptions = {}): Express {
+export function createApp(prisma: PrismaClient, env: Env, options: AppOptions): Express {
   const healthTimeoutMs = options.healthTimeoutMs ?? HEALTH_TIMEOUT_MS;
   const now = options.now ?? ((): Date => new Date());
   const baseStore = createPrismaSessionStore(prisma);
@@ -96,7 +108,8 @@ export function createApp(prisma: PrismaClient, env: Env, options: AppOptions = 
 
   app.disable("x-powered-by");
   app.set("trust proxy", trustProxySetting(env.TRUST_PROXY_HOPS));
-  app.use(requestId);
+  // D1: the request id belongs to API responses only, not to static files.
+  app.use("/api", requestId);
   app.use(
     helmet({
       contentSecurityPolicy: { useDefaults: false, directives: CSP_DIRECTIVES },
@@ -128,16 +141,17 @@ export function createApp(prisma: PrismaClient, env: Env, options: AppOptions = 
   // Request guards (plan 5.1 and 9.1): state-changing /api requests need the right Origin and header.
   app.use("/api", originGuard(env.CLIENT_ORIGIN), clientHeaderGuard);
 
+  const authService =
+    options.authService ??
+    createAuthService({
+      users: createPrismaUserRepository(prisma),
+      sessions: createPrismaSessionRepository(prisma),
+      dummyHash: options.dummyHash,
+      now,
+    });
   app.use(
     "/api/auth",
-    createAuthRouter({
-      prisma,
-      env,
-      store,
-      now,
-      dummyHash: options.dummyHash,
-      rateLimits: options.rateLimits ?? {},
-    }),
+    createAuthRouter({ service: authService, env, store, now, rateLimits: options.rateLimits ?? {} }),
   );
 
   // An unknown /api path is a JSON 404 and never falls back to the SPA.

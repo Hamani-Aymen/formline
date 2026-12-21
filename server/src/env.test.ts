@@ -46,6 +46,26 @@ describe("readEnv", () => {
     expect(() => readEnv({ DATABASE_URL, CLIENT_ORIGIN: "not a url" })).toThrow();
     expect(() => readEnv({ DATABASE_URL, NODE_ENV: "staging" })).toThrow();
   });
+
+  it("accepts only a bare origin as CLIENT_ORIGIN", () => {
+    expect(readEnv({ DATABASE_URL, CLIENT_ORIGIN: "http://localhost:4200" }).CLIENT_ORIGIN).toBe("http://localhost:4200");
+    expect(readEnv({ DATABASE_URL, CLIENT_ORIGIN: "https://app.example.com" }).CLIENT_ORIGIN).toBe("https://app.example.com");
+    for (const value of [
+      "http://localhost:4200/",
+      "http://localhost:4200/app",
+      "http://localhost:4200?x=1",
+      "http://localhost:4200#top",
+      "ftp:/nope",
+    ]) {
+      expect(() => readEnv({ DATABASE_URL, CLIENT_ORIGIN: value }), value).toThrow();
+    }
+  });
+
+  it("rejects a bad TRUST_PROXY_HOPS when the environment is read", () => {
+    expect(() => readEnv({ DATABASE_URL, TRUST_PROXY_HOPS: "abc" })).toThrow("TRUST_PROXY_HOPS must be false or a positive integer");
+    expect(() => readEnv({ DATABASE_URL, TRUST_PROXY_HOPS: "" })).toThrow();
+    expect(readEnv({ DATABASE_URL, TRUST_PROXY_HOPS: "2" }).TRUST_PROXY_HOPS).toBe("2");
+  });
 });
 
 describe("trustProxySetting", () => {

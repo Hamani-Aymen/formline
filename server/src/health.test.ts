@@ -6,7 +6,7 @@ import { readTestEnv } from "./testing/test-database.js";
 
 const env = readTestEnv();
 const prisma = createPrismaClient(env.DATABASE_URL);
-const app = createApp(prisma, env);
+const app = createApp(prisma, env, { dummyHash: "unused-in-these-tests" });
 
 describe("GET /api/health against the test database", () => {
   beforeAll(async () => {

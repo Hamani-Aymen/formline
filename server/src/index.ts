@@ -4,6 +4,7 @@ import { createApp } from "./app.js";
 import { createPrismaClient } from "./db.js";
 import { readEnv } from "./env.js";
 import { hashPassword } from "./password.js";
+import { requireBuiltClient } from "./static-dir.js";
 
 const SHUTDOWN_TIMEOUT_MS = 10_000;
 
@@ -13,7 +14,7 @@ const prisma = createPrismaClient(env.DATABASE_URL);
 // If hashing is broken the process fails to start instead of failing per request.
 const dummyHash = await hashPassword(randomUUID());
 // The built Angular app sits next to the server in the production image (see the Dockerfile).
-const staticDir = env.NODE_ENV === "production" ? resolvePath(process.cwd(), "client") : undefined;
+const staticDir = env.NODE_ENV === "production" ? requireBuiltClient(resolvePath(process.cwd(), "client")) : undefined;
 const app = createApp(prisma, env, staticDir === undefined ? { dummyHash } : { dummyHash, staticDir });
 
 // Express 5 passes listen errors (for example EADDRINUSE) to this callback.

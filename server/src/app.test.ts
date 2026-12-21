@@ -8,6 +8,8 @@ import { errorHandler } from "./error-handler.js";
 import { authJsonParser } from "./json-body.js";
 
 const BASE_ENV = { DATABASE_URL: "postgresql://unused:unused@localhost:5432/unused" };
+// These tests never log in, so the dummy hash is never read.
+const UNUSED = { dummyHash: "unused-in-these-tests" };
 
 function stubPrisma(queryRaw: () => Promise<unknown>): PrismaClient {
   return { $queryRaw: queryRaw } as unknown as PrismaClient;
@@ -21,7 +23,7 @@ describe("health and routing without a database", () => {
   it("returns 503 and logs a redacted diagnostic when the database query fails", async () => {
     const logged = vi.spyOn(console, "error").mockImplementation(() => undefined);
     const prisma = stubPrisma(() => Promise.reject(new Error("password=secret host=db")));
-    const app = createApp(prisma, readEnv({ ...BASE_ENV, NODE_ENV: "test" }));
+    const app = createApp(prisma, readEnv({ ...BASE_ENV, NODE_ENV: "test" }), UNUSED);
 
     const response = await request(app).get("/api/health");
 
@@ -36,7 +38,7 @@ describe("health and routing without a database", () => {
     const app = createApp(
       stubPrisma(() => new Promise<never>(() => undefined)),
       readEnv({ ...BASE_ENV, NODE_ENV: "test" }),
-      { healthTimeoutMs: 50 },
+      { ...UNUSED, healthTimeoutMs: 50 },
     );
 
     const started = Date.now();
@@ -61,7 +63,7 @@ describe("health and routing without a database", () => {
           }),
       ),
       readEnv({ ...BASE_ENV, NODE_ENV: "test" }),
-      { healthTimeoutMs: 20 },
+      { ...UNUSED, healthTimeoutMs: 20 },
     );
 
     const response = await request(app).get("/api/health");
@@ -77,6 +79,7 @@ describe("health and routing without a database", () => {
     const app = createApp(
       stubPrisma(() => Promise.resolve([{ "?column?": 1 }])),
       readEnv({ ...BASE_ENV, NODE_ENV: "test" }),
+      UNUSED,
     );
     const response = await request(app).get("/api/health");
     expect(response.status).toBe(200);
@@ -87,6 +90,7 @@ describe("health and routing without a database", () => {
     const app = createApp(
       stubPrisma(() => Promise.resolve([])),
       readEnv({ ...BASE_ENV, NODE_ENV: "test" }),
+      UNUSED,
     );
     const response = await request(app).get("/api/nope");
     expect(response.status).toBe(404);
@@ -101,6 +105,7 @@ describe("request security defaults", () => {
     const app = createApp(
       stubPrisma(() => Promise.resolve([])),
       readEnv({ ...BASE_ENV, NODE_ENV: "development" }),
+      UNUSED,
     );
     const response = await request(app).get("/api/health").set("Origin", origin);
     expect(response.headers["access-control-allow-origin"]).toBe(origin);
@@ -111,6 +116,7 @@ describe("request security defaults", () => {
     const app = createApp(
       stubPrisma(() => Promise.resolve([])),
       readEnv({ ...BASE_ENV, NODE_ENV: "production", CLIENT_ORIGIN: origin }),
+      UNUSED,
     );
     const response = await request(app).get("/api/health").set("Origin", origin);
     expect(response.status).toBe(200);
@@ -123,10 +129,12 @@ describe("request security defaults", () => {
     const production = createApp(
       stubPrisma(() => Promise.resolve([])),
       readEnv({ ...BASE_ENV, NODE_ENV: "production", CLIENT_ORIGIN: origin }),
+      UNUSED,
     );
     const development = createApp(
       stubPrisma(() => Promise.resolve([])),
       readEnv({ ...BASE_ENV, NODE_ENV: "development" }),
+      UNUSED,
     );
     expect(production.get("trust proxy")).toBe(1);
     expect(development.get("trust proxy")).toBe(false);
