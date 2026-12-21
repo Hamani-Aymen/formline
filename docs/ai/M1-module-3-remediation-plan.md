@@ -1,37 +1,41 @@
 # Module 3 remediation plan
 
-**Status:** documentation only. Nothing in this file is implemented. Implementation of each step below needs the owner's go.
+**Status:** documentation only. Nothing in this file is implemented. Implementation of each step below needs the owner's go, one step at a time. Approving a step does not approve the next one.
 
 **Base:** feature branch `feat/m1-module-3-auth-shell`, branch base `a4ce2a6` (merge-base with `develop`). Module 3 slices 1 to 4 are committed. This plan covers corrective commits on top of them.
 
 **Classification:** non-trivial (touches authentication, sessions, cookies, rate limits, the client auth flow and the module layout).
 
-**Sources.** Findings come from owner-pasted reviews (Claude, ChatGPT) and a code audit. Each one below was checked against the repository, the installed library source or the chat record; evidence is in the "Evidence" column. Items the reviews raised that were wrong are listed in section 7 so they are not re-opened.
+**Sources.** Findings come from owner-pasted reviews (Claude, ChatGPT) and a code audit. Each one below was checked against the repository, the installed library source or the chat record; evidence is in the "Evidence" column. Items the reviews raised that were wrong are listed in section 7 so they are not re-opened. `docs/ai/audit-coverage-matrix.md` is a separate audit record; Module 3 does not consume its open items, only the ones listed here.
 
-## 1. Owner decisions recorded for this remediation (2026-12-21)
+## 1. Owner decisions and proposals for this remediation (2026-12-21)
 
-| # | Decision |
-| - | -------- |
-| R-D1 | Auth module layout: **Option B**. Routes (HTTP), service (use cases), repositories (Prisma only), inside `server/src/auth/`. The existing `SessionStore` port stays. Done **after** the correctness fixes, as its own change, with the same tests green. Not option C. |
-| R-D2 | Deliver this remediation plan first, then wait for owner approval before any source change. |
-| R-D3 | Approval record wording: the owner authorized slices 1 to 4 in chat and told reviewers not to enforce the commit-hash prerequisite; no hash was supplied; slice 4 covers `Dockerfile`, `docker-compose.yml`, `render.yaml` and `env.ts`; D16 and the D20 benchmark stay out. (Applied to `M1-module-3-plan.md`, lines 12 and 938.) |
-| R-D4 | `AGENTS.md` gets a narrow architecture rule (applied, "Implementation" section). |
-| R-D5 | D20 stays as approved (the per-IP login limiter keeps counting `400`). The lockout risk is reduced by client-side checks, not by changing the server rule. |
-| R-D6 | `@angular/forms` stays out (D14). Client validation is plain TypeScript. |
-| R-D7 | Compose is documented as reachable at `http://localhost:3000` only; `127.0.0.1:3000` gets `403` by design (D10 unchanged). |
+| # | Status | Decision |
+| - | ------ | -------- |
+| R-D1 | **Approved** (owner selected option B in chat) | Auth module layout: **Option B**. Routes (HTTP), service (use cases), repositories (Prisma only), inside `server/src/auth/`. The existing `SessionStore` port stays. Done after the correctness fixes and after S12 and the session tests are green, as its own change, with the same tests green. Not option C. |
+| R-D2 | **Approved** (owner selected "documentation-only plan first") | Deliver this remediation plan first, then wait for owner approval before any source change. |
+| R-D3 | **Approved** (owner selected the accurate wording) | Approval record wording: the owner authorized slices 1 to 4 in chat and told reviewers not to enforce the commit-hash prerequisite; no hash was supplied; slice 4 covers `Dockerfile`, `docker-compose.yml`, `render.yaml` and `env.ts`; D16 and the D20 benchmark stay out. (Applied to `M1-module-3-plan.md`, lines 12 and 938.) |
+| R-D4 | **Approved** (owner selected "yes") | `AGENTS.md` gets a narrow architecture rule (applied, "Implementation" section). |
+| R-D5 | **Approved** (owner selected "keep") | D20 stays as approved (the per-IP login limiter keeps counting `400`). The lockout risk is reduced by client-side checks, not by changing the server rule. |
+| R-D6 | Follows approved D14 | `@angular/forms` stays out. Client validation is plain TypeScript. |
+| R-D7 | **Proposed, not yet confirmed by the owner** | Compose is documented as reachable at `http://localhost:3000` only; `127.0.0.1:3000` gets `403` by design (D10 unchanged). Supporting both origins would change D10 and needs an explicit owner decision. |
+| R-D8 | **Proposed, not yet confirmed by the owner** | Terminal commands follow `AGENTS.md` and `manual-terminal-execution.mdc`: approving a step does not by itself authorize commands. The owner may authorize a defined verification set per step; the proposed set is `typecheck`, `lint`, `test`, `build`, `npm audit` and read-only git. Anything that starts or leaves containers running, resets a database, deploys or writes to git needs its own explicit owner approval (git writes stay banned). |
+| R-D9 | **Proposed, not yet confirmed by the owner** | Registration does not remove a session the browser already holds; only login does (D4(b) as approved). Recorded as accepted behaviour unless the owner asks otherwise. |
 
 ## 2. Deviations from approved text (written record)
 
 | # | Approved text | What was implemented | Resolution |
 | - | ------------- | -------------------- | ---------- |
-| DV1 | Test S12 "kept as written" (`M1-module-3-plan.md` 13.2, 15.1): two real connections, `SHOW transaction_isolation`, single-statement shape from the query log | Not written. Substituted: concurrent requests plus wrapped-store tests | Write S12 as approved (step 4). The substitute tests stay as extra coverage and are not a replacement. |
+| DV1 | Test S12 "kept as written" (`M1-module-3-plan.md` 13.2, 15.1): two real connections, `SHOW transaction_isolation`, single-statement shape from the query log | Not written. Substituted: concurrent requests plus wrapped-store tests | Write S12 as approved (step 2). The substitute tests stay as extra coverage and are not a replacement. |
 | DV2 | Plan section 10: a failed logout keeps the UI signed in and shows a generic error | `AuthService.logout()` clears state in `finally`; the dashboard swallows the error and navigates | Fix the code (step 1). |
-| DV3 | D1: request id "included in server log lines" | Logged only in the 500 handler; there is no access log | Decide: error logs only, or one safe log line per request. Open question O1. |
-| DV4 | D1: `X-Request-Id` "on API responses" | Set on every response, including static files | Restrict to `/api`, or record it as accepted (step 2). |
+| DV3 | D1: request id "included in server log lines" | Logged only in the 500 handler; there is no access log | Open questions O1a and O1b. |
+| DV4 | D1: `X-Request-Id` "on API responses" | Set on every response, including static files | Restrict to `/api` in step 3. This does not depend on O1; it only restores the approved text. |
 | DV5 | Angular production build change was `inlineCritical: false` | `angular.json` also has `"fonts": false` | Revert unless a concrete need appears (step 5). |
-| DV6 | Stale decision rows | D1, D6, D9, D22 rows in the decision register still show the old recommendations | Update the rows to match 15.1 (step 6). |
+| DV6 | Stale decision rows | D1, D6, D9, D22 rows in the decision register (and the plan text that still describes the old D9 and D22 behaviour in 8.2, 8.3 and the S2 and S11 test rows) still show the old recommendations | Update them to match 15.1 (step 5). |
 
-## 3. Confirmed defects (all fixed in steps 1 to 5)
+## 3. Findings (fixed in steps 1 to 5)
+
+Confirmed defects are F1 to F16. F17 and F18b are preventive. F18a and F19 are quality fixes.
 
 | ID | Finding | Evidence |
 | -- | ------- | -------- |
@@ -51,8 +55,10 @@
 | F14 | `res.locals` values read with `as` casts | `auth/routes.ts`, `auth/require-auth.ts` |
 | F15 | `password-policy.ts` imports `ApiError` | `password-policy.ts` line 1 |
 | F16 | Stale `docker run` instructions without `CLIENT_ORIGIN` | `docs/ai/M1-verification.md:158`; the image sets `NODE_ENV=production` |
-| F17 | Static cache policy says "hashed" but checks only `index.html` | `app.ts` `mountStatic`. Latent: today the build output contains only `index.html`, `main-*.js`, `styles-*.css` |
-| F18 | Template and accessibility gaps (page titles, `aria-invalid`, `aria-describedby`, focus) and no Angular template lint | `client/eslint.config.js` has only the `typescript-eslint` presets |
+| F17 | Preventive: static cache policy says "hashed" but checks only `index.html` | `app.ts` `mountStatic`. Not a current bug: today the build output contains only `index.html`, `main-*.js`, `styles-*.css` |
+| F18a | Accessibility gaps: no page titles, no `aria-invalid` or `aria-describedby` on errors, no focus handling, weak focus indicator | `pages/*.ts` templates |
+| F18b | Preventive tooling gap: no Angular template or accessibility lint | `client/eslint.config.js` has only the `typescript-eslint` presets. Adding `angular-eslint` is a new devDependency and needs its own owner approval |
+| F19 | Client lint prints `MODULE_TYPELESS_PACKAGE_JSON` on every run | `client/eslint.config.js` uses ES module syntax in a package with no `"type"`; renaming to `eslint.config.mjs` removes it. Config unchanged. Needs owner OK (config file rename) |
 
 ## 4. Test gaps (added alongside the fixes)
 
@@ -63,35 +69,37 @@
 | T3 | S11c (absolute expiry with a recent `lastSeenAt`), second S11d interleaving, S11f, exact 5-minute and 24-hour boundaries | 13.2 |
 | T4 | D20 counting: `400`, `413`, `415` and pair-generated `429` count against the IP limiter; a real `5xx` counts for neither login limiter; pair counts `401` only; register counts every attempt. The existing test titled "does not count validation-free 5xx or successes" tests only successes and is renamed | 9.2, 13.2 C |
 | T5 | Production cookie: `__Host-formline_session`, `Secure`, `HttpOnly`, `SameSite=Lax`, `Path=/`, no `Domain`; production logout clears with matching attributes | 8.3 |
-| T6 | Parser inputs: missing `Content-Type`, array body, unknown `Content-Encoding` (415), corrupt gzip (400), `request.size.invalid` (400); pin the status and body for a malformed percent-encoded path and for `/api/%E0%A4%A` (F4a) | 13.2 F4a, F5a |
-| T7 | Source checks B4/H1: auth source has no `argon2` import and does not import `isLockedFormatHash`; the only password hashing goes through `password.ts` | 13.2 H1 |
+| T6 | Parser inputs: missing `Content-Type`, array body, unknown `Content-Encoding` (415), corrupt gzip (400), `request.size.invalid` (400); pin the status and body for a malformed percent-encoded path and for `/api/%E0%A4%A` (F4a). Behaviour stays as the plan specifies (`text/plain` and missing `Content-Type` are `400 VALIDATION_FAILED`) | 13.2 F4a, F5a |
+| T7 | Source checks B4/H1: auth source has no `argon2` import and does not import `isLockedFormatHash`; the only password hashing goes through `password.ts`. After step 4 this is covered by the import-boundary rule where possible | 13.2 H1 |
 | T8 | Rename the test that claims "byte-identical" 401s; it compares the body, `Content-Length` and `Content-Type` | 13.2 B2 |
-| T9 | Client: login validation visible; failed logout (network and `500`) stays signed in with an error; `initFailed` resets after a later success; startup timeout path; `name` issue maps to a name message; `403`, `429`, `5xx` do not sign the user out; concurrent `401`s navigate once | 13.2 I3 |
-| T10 | Rate-limit response headers, checked on a real response before choosing a header policy (the pair limiter's `RateLimit` header may replace the IP limiter's) | 9.2 |
+| T9 | Client: login validation visible; registration `name`, `email` and `password` errors visible; failed logout (network and `500`) stays signed in with an error; `initFailed` resets after a later success; startup timeout path; a `name` issue maps to a name message; `403`, `429`, `5xx` do not sign the user out; concurrent `401`s navigate once; the autofill-style case where the DOM value differs from the signal | 13.2 I3 |
+| T10 | Rate-limit headers on real responses. Pass criteria: a `429` from the login IP limiter and from the pair limiter each carries exactly one `Retry-After` whose value is a positive integer not larger than the window and equals the remaining seconds (not the full window when the request is made mid-window). The test also records, as an assertion, which `RateLimit` and `RateLimit-Policy` values the response carries after both limiters ran, and the policy in step 3 is chosen to match that observation | 9.2 |
 | T11 | `it.each` titles stop printing the submitted passwords | n/a |
 
-## 5. Execution order (each step is a separate change, tests first, owner reviews each)
+## 5. Execution order (each step is a separate change, tests first, owner approves and reviews each)
 
 | Step | Work | Notes |
 | ---- | ---- | ----- |
-| 0 | This plan, the `AGENTS.md` rule and the approval-wording fix | Done in this change |
-| 1 | **Client fixes** F1, F2, F3, F4, F11, F18 (titles, `aria-*`, focus), T9 | Lightweight checks for non-empty and email format on login; registration also shows the 15-character helper. Login adds no minimum length (D2). No `@angular/forms`. Read input values from the DOM at submit time (autofill, see O2) |
-| 2 | **Server fixes** F5, F6, F7, F8, F9, F10, F12, F13, DV4, T4, T5, T6, T8, T10, T11 | Keep every approved status and contract. Replacing the `Retry-After` override changes only the header value. F7 uses one transaction (create the new session, then delete the old one, both or neither). F10 maps Zod issues to Formline-owned codes. F12 fails startup in production when `staticDir/index.html` is missing |
-| 3 | **Session evidence** T1 (S12), T2, T3, T7 | S12 uses the direct `pg` dependency already in `server/package.json`; no new dependency |
-| 4 | **Auth Option B refactor** F14, F15 | Routes only parse HTTP and map results; `auth.service.ts` holds register, login, logout and me; `user.repository.ts` and `session.repository.ts` hold Prisma; `session.ts` keeps the algorithm and the `SessionStore` port; password policy returns a code, the HTTP error mapping moves up a layer; typed request context. Add a small import-boundary lint rule: routes do not import Prisma, rules do not import Express or `ApiError`. Behaviour identical; all tests green before and after. No generic repository base, no DI container, no new dependencies |
-| 5 | **Config and docs** F16, F17, DV5, DV6, Compose note (R-D7), D12 `Secure`-cookie note | Revert `fonts: false`. Cache `Cache-Control: immutable` only for fingerprinted file names. Update the decision-register rows, the `docker run` line and the Compose cookie note. Record the deviations (section 2) in the PR description |
-| 6 | **Acceptance** | Owner browser walkthrough (I2) and CSP console check (J3); D12 Compose `Secure`-cookie check; Render Blueprint validation; green CI and client `npm audit` on the final head. Slice 5 verification record only with owner approval |
+| 0 | This plan, the `AGENTS.md` rule and the approval-wording fix | Done |
+| 1 | **Client fixes** F1, F2, F3, F4, F11, F18a, T9 | Lightweight checks for non-empty and email format on login and registration; registration also shows the 15-character helper. Login adds no minimum length (D2). No `@angular/forms` (D14). Registration `name`, `email` and `password` errors all display. Read input values from the DOM at submit time as a defensive change with a regression test; real autofill reproduction stays O2 |
+| 2 | **Session evidence** T1 (S12), T2, T3 | Runs before the server fixes because S12 is the only proof of the plan 8.2 argument. S12 uses the direct `pg` dependency already in `server/package.json`; no new dependency. If S12(d) or S12(e) fails, stop and revise plan 8.2 with the owner before more code relies on it |
+| 3 | **Server fixes** F5, F6, F7, F8, F9, F10, F12, F13, DV4, T4, T5, T6, T8, T10, T11 | Keep every approved status and contract. Does not touch name or email validation (O3 and O4 stay open and unchanged). F5 changes only the header value. F7 is one transaction (create the new session and delete the old one, both or neither; the cookie is set only after commit). F8 needs an explicit missing-address policy, not another shared fallback. F10 maps Zod issues to Formline-owned codes. F12 fails startup in production when `staticDir/index.html` is missing |
+| 4 | **Auth Option B refactor** F14, F15, T7 | **Precondition: steps 2 and 3 are green.** Dependency direction: routes -> auth service -> repository contracts -> Prisma implementations. Routes do not import Prisma; services import neither Express nor Prisma; password policy returns a code and the HTTP mapping to `ApiError` happens in the layer above; typed request context replaces the `res.locals` casts. Transaction ownership is decided before the refactor (O5). Add a small import-boundary lint rule. Behaviour identical; all tests green before and after. No generic repository base, no DI container, no new dependencies |
+| 5 | **Config and docs** F16, F17, F19, DV5, DV6, Compose note (R-D7), D12 `Secure`-cookie note | Revert `fonts: false`. Send `Cache-Control: immutable` only for fingerprinted file names. Rename `client/eslint.config.js` to `.mjs` (owner OK). Update the decision-register rows and every plan paragraph and test row still describing the old D1, D6, D9 and D22 behaviour, the `docker run` line and the Compose cookie note. Record the deviations (section 2) in the PR description. Angular template lint (F18b) only if the owner approves the new devDependency |
+| 6 | **Acceptance** | Owner browser walkthrough I2 (manual, required; declining automated Playwright coverage does not remove it) and CSP console check J3; D12 Compose `Secure`-cookie check; Render Blueprint validation; green CI and client `npm audit` on the final head. Slice 5 verification record only with owner approval |
 
-Allowed verification commands for each step (no owner prompt needed): `typecheck`, `lint`, `test`, `build`, `npm audit` and read-only git. Commands that start or leave containers running, and any git write, need an explicit owner OK (git writes stay banned).
+Terminal commands: see R-D8. Until the owner confirms R-D8, every verification command needs the owner's explicit go.
 
 ## 6. Open questions for the owner (not decided; do not assume)
 
 | ID | Question |
 | -- | -------- |
-| O1 | Request id in logs: error logs only (today), or one safe line per request (method, path, status, request id; no query, cookies, body or credentials)? |
+| O1a | General request logging: error logs only (today), or one safe line per request (method, path without query, status, request id; no cookies, body or credentials)? |
+| O1b | Security-event logging: should failed logins, `403` guard rejections and `429` limits be logged (safe fields only, no emails, passwords, cookies or hashes)? |
 | O2 | Browser autofill and the back-button cache are hypotheses until reproduced in a real browser. Reproduce first, then decide whether any change is needed beyond reading values at submit time |
-| O3 | Name length: 100 UTF-16 units (today) or 100 code points? Should control characters be rejected? (Spec text decides; not assumed.) |
-| O4 | Email canonicalization beyond lowercase (NFC, other)? Not changed unless decided |
+| O3 | Name length: 100 UTF-16 units (today) or 100 code points? Should control characters be rejected? (Spec text decides; not assumed.) Not changed in any step |
+| O4 | Email canonicalization beyond lowercase (NFC, other)? Not changed in any step |
+| O5 | Auth transaction ownership for step 4: a small transaction port that the service uses, or one atomic repository operation (for example "replace session")? Recommendation: the atomic repository operation for Auth now, a transaction port when Forms needs multi-repository writes |
 
 ## 7. Reviewer claims checked and not adopted
 
@@ -103,17 +111,31 @@ Allowed verification commands for each step (no owner prompt needed): `typecheck
 | Add indexes now, change the schema, add `FormVersion` | D17 and the SPEC; any schema change needs a separate migration plan and owner approval |
 | Change the error envelope to Problem Details, `422`, or `405` | The nested envelope and `400` are approved contracts |
 | Remove or hide `SessionStore` because it "leaks test concerns" | It is the algorithm's port; the tests use it legitimately |
-| Redis, global rate limiter, Pino, CodeQL, SBOM, Playwright, branded IDs, event bus | Not required for Module 3; backlog |
-| Cap successful logins | Locked SPEC rule |
-| Support both `localhost` and `127.0.0.1` | Would change D10 |
+| Redis, global rate limiter, Pino, CodeQL, SBOM, automated Playwright, branded IDs, event bus | Not required for Module 3; backlog. The manual I2 walkthrough is still required (step 6) |
+| Cap successful logins | Locked SPEC rule. A per-user session cap is a separate question, not decided and not in this plan |
+| Support both `localhost` and `127.0.0.1` | Would change D10 (see R-D7) |
+## 8. Review item dispositions
 
-## 8. Deferred (record only, not Module 3)
+| Item | Disposition |
+| ---- | ----------- |
+| S-15 (`name` issue code) | Covered by T9 |
+| S-17 (login atomicity) | F7 |
+| S-19 (stale sessions never purged) | Deferred, plan 8.5 "known limit", Milestone 4 |
+| S-20 (CSP without `upgrade-insecure-requests`) | Accepted; `static.test.ts` asserts it is absent; Compose over HTTP depends on it (D12 note in step 5) |
+| S-22 (`X-Request-Id` on static files) | DV4 |
+| S-25 (top-level `await`) | Resolved: `"type": "module"`, `NodeNext`, the container started in the smoke run |
+| S-27 (test clocks) | Resolved: `auth.test.ts` uses the real clock; `session.test.ts` passes a fixed `now` explicitly |
+| S-28 (open handles) | Resolved: `express-rate-limit/dist/index.cjs:190` calls `this.interval.unref?.()` on its cleanup timer |
+| S-30 (B4/H1 source checks) | T7 |
+| L-02 (register keeps a held session) | R-D9 |
+
+## 9. Deferred (record only, not Module 3)
 
 - **Before Milestone 2 (Forms):** owner-scoped repository methods (no unscoped `findById` for user-owned data, tests for missing and foreign resources), a transaction convention for multi-write use cases, a field-type registry, optimistic concurrency for form edits, API versioning and pagination, DTO and unknown-key rules.
 - **Before public submissions:** idempotency, size and rate controls, embedding policy, CSV formula neutralization (R7), streaming export, rating and number rules (owner decisions).
 - **Milestone 4 / production:** migration delivery and deploy workflow (D16), proxy hop verification, session cleanup, access logging, process signal handling, DB pool and statement timeouts, supply-chain hardening, backups, password reset and email verification, demo account permissions, data retention.
 
-## 9. What is not verified
+## 10. What is not verified
 
 - CI on the current head: `gh run list --branch feat/m1-module-3-auth-shell` returned no runs. Unknown.
 - Everything in step 6.
