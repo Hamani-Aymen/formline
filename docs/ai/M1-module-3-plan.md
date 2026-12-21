@@ -9,7 +9,7 @@ Branch: `feat/m1-module-3-auth-shell`, created by the owner from `develop` at `a
 **Gates:**
 
 1. Owner approval of the decisions: **given** (15.1), except D16 and the D20 benchmark threshold (Milestone 4).
-2. Implementation approval: **given in chat, commit hash waived by the owner** (15.1).
+2. Implementation approval: **given in chat** for slices 1 to 4. The owner told the reviewers not to enforce the commit-hash prerequisite; no commit hash was supplied with the approval. The branch base is `a4ce2a6` (15.1).
 3. Changes to `.github/workflows/ci.yml`, `Dockerfile`, `docker-compose.yml`, `render.yaml`, `client/package.json` and `angular.json`: **covered** only as far as 15.1 and the slice descriptions in 13.1 name them. The deploy workflow and `autoDeployTrigger` (D16) are **not** covered.
 
 ## 1. Purpose, classification and scope
@@ -935,7 +935,7 @@ Statuses: **Recommendation** (agent proposal, not approved), **Open** (no recomm
 
 ### 15.1 Owner approvals (recorded 2026-12-21, given in chat by the owner)
 
-The owner approved the decisions below and authorized implementation of Module 3 slices 1 to 4 against them. The owner explicitly waived naming a commit hash in the approval. Where this list differs from the recommendation text in a row below, **this list wins**. The authorization covers the file changes the plan names for those slices under these decisions (including `@angular/router` and the client test devDependencies, the `Test client` step in `.github/workflows/ci.yml`, the additive `server/src/password.ts` export, and slice 4's `Dockerfile`, `docker-compose.yml`, `render.yaml` and `env.ts` edits for static serving and the D10 origin). It does **not** cover D16 (production migration delivery, the deploy workflow, `autoDeployTrigger`) or the D20 benchmark threshold, which stay Milestone 4 decisions.
+The owner approved the decisions below and authorized implementation of Module 3 slices 1 to 4 against them. The owner told the reviewers not to enforce the commit-hash prerequisite; no commit hash was supplied with the approval (the branch base is `a4ce2a6`). Where this list differs from the recommendation text in a row below, **this list wins**. The authorization covers the file changes the plan names for those slices under these decisions (including `@angular/router` and the client test devDependencies, the `Test client` step in `.github/workflows/ci.yml`, the additive `server/src/password.ts` export, and slice 4's `Dockerfile`, `docker-compose.yml`, `render.yaml` and `env.ts` edits for static serving and the D10 origin). It does **not** cover D16 (production migration delivery, the deploy workflow, `autoDeployTrigger`) or the D20 benchmark threshold, which stay Milestone 4 decisions.
 
 | ID | Approved choice |
 | --- | --- |

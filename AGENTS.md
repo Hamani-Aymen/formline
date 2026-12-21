@@ -42,6 +42,7 @@ Chat, memory, and other models are input. Code, tests, and locked docs decide.
 - TypeScript `strict: true` and `noUncheckedIndexedAccess: true`. No `any`. No suppressed errors.
 - Validate every API payload with Zod.
 - Enforce user ownership on every protected form and response route. A missing resource and another user's resource both return `404`. Those two cases must be indistinguishable to the caller. Other authorization failures on an owned resource keep their explicitly defined status and error code.
+- Follow engineering best practices without overengineering. Before implementing a non-trivial feature, propose its module layout and dependency direction for owner review. Keep HTTP handling, application rules and persistence responsibilities separate where the feature has meaningful business logic or transactional behavior. Prefer the simplest structure that preserves those boundaries. Do not add generic abstractions, extra layers or infrastructure without a concrete requirement. Encode important architecture boundaries in automated checks.
 - Keep the UI minimal, fast, and Tally-inspired: white canvas, crisp typography, generous whitespace, subtle borders, zero clutter.
 - Work one milestone at a time.
 - Do not claim typecheck, build, or tests passed unless that run was actually seen.
