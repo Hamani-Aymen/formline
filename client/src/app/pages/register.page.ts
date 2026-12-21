@@ -87,7 +87,9 @@ const FIELD_ORDER = ["name", "email", "password"] as const;
               name="password"
               [type]="showPasswords() ? 'text' : 'password'"
               autocomplete="new-password"
-              class="block w-full rounded-md border border-neutral-300 py-2 pl-3 pr-10 text-sm focus:border-neutral-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900"
+              spellcheck="false"
+              autocapitalize="none"
+              class="block w-full rounded-md border border-neutral-300 py-2 pl-3 pr-11 text-sm focus:border-neutral-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 [&::-ms-reveal]:hidden"
               [attr.aria-invalid]="errors().password ? 'true' : null"
               [attr.aria-describedby]="
                 errors().password
@@ -169,7 +171,9 @@ const FIELD_ORDER = ["name", "email", "password"] as const;
             name="confirmPassword"
             [type]="showPasswords() ? 'text' : 'password'"
             autocomplete="new-password"
-            class="mt-1 block w-full rounded-md border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900"
+            spellcheck="false"
+            autocapitalize="none"
+            class="mt-1 block w-full rounded-md border border-neutral-300 px-3 py-2 text-sm focus:border-neutral-900 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 [&::-ms-reveal]:hidden"
             [attr.aria-invalid]="confirmError() ? 'true' : null"
             [attr.aria-describedby]="
               confirmError() ? 'confirm-password-error' : null
