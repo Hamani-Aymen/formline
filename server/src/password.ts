@@ -18,8 +18,17 @@ const HASH_OPTIONS = {
 const LOCKED_FORMAT_PATTERN =
   /^\$argon2id\$v=19\$m=19456,t=2,p=1\$[A-Za-z0-9+/]{21}[AQgw]\$[A-Za-z0-9+/]{42}[AEIMQUYcgkosw048]$/u;
 
+/**
+ * The one place Unicode NFC normalization for passwords lives (SPEC section 7: NFC before the
+ * length check, the blocklist check, hashing and verification). The password policy imports this
+ * instead of calling `normalize` itself.
+ */
+export function normalizePassword(plain: string): string {
+  return plain.normalize("NFC");
+}
+
 export async function hashPassword(plain: string): Promise<string> {
-  return argon2.hash(plain.normalize("NFC"), HASH_OPTIONS);
+  return argon2.hash(normalizePassword(plain), HASH_OPTIONS);
 }
 
 /**
@@ -28,7 +37,7 @@ export async function hashPassword(plain: string): Promise<string> {
  * first; login: any throw becomes the generic 401).
  */
 export async function verifyPassword(hash: string, plain: string): Promise<boolean> {
-  return argon2.verify(hash, plain.normalize("NFC"));
+  return argon2.verify(hash, normalizePassword(plain));
 }
 
 /**
