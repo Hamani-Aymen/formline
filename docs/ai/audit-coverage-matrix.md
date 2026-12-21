@@ -2,6 +2,7 @@
 
 **Date:** 2026-12-21
 **Type:** audit record. Read-only review plus owner-pasted command output.
+**Use:** a record, not a work list. Module 3 does not consume the open items here; only the items named in `docs/ai/M1-module-3-remediation-plan.md` are in scope. Row counts are counts of register entries, not of unique defects, and are not to be quoted as audit results.
 **Not in this file:** no remediation plan, no execution order, no fix instructions. Dispositions only cite where an owner document already recorded a decision.
 **Scope:** `server/`, `client/`, root infrastructure, `SPEC.md`, `PRINCIPLES.md`, `ADR-001`, and `docs/ai/M1-module-3-remediation-plan.md`.
 
@@ -59,8 +60,8 @@ High: affects deploy readiness, security, or data integrity. Medium: affects cor
 | EV-02 | Server `npm run lint` | Pass | No output |
 | EV-03 | Server `npm test` | Pass | 16 files passed, 1 skipped. 176 tests passed, 1 skipped. About 29 s. Vitest 5.1.2 |
 | EV-04 | Server `npm audit` | Pass | 0 vulnerabilities |
-| EV-05 | Client `npm run typecheck` (development build) | Pass | Initial bundle 1.47 MB raw (unoptimized development build) |
-| EV-06 | Client `npm run lint` | Pass with warning | Node warning `MODULE_TYPELESS_PACKAGE_JSON` for `client/eslint.config.js` |
+| EV-05 | Client `npm run typecheck`, which runs `ng build --configuration development` (a development build, not an independent TypeScript-only check) | Pass | Initial bundle 1.47 MB raw (unoptimized development build) |
+| EV-06 | Client `npm run lint` | Pass with warning | Node warning `MODULE_TYPELESS_PACKAGE_JSON` for `client/eslint.config.js` (tracked as F19: rename to `.mjs`, needs owner OK) |
 | EV-07 | Client `npm test` | Pass | 2 files, 17 tests (11 in `auth.spec.ts`, 6 in `pages.spec.ts`) |
 | EV-08 | Client `npm audit` | Pass | 0 vulnerabilities |
 | EV-09 | Server `npx knip` | Findings | 1 unused file (`prisma7.config.ts`, loaded by the Prisma CLI, see N-04), 18 unused exports, 4 unused exported types |
@@ -147,7 +148,7 @@ IDs come from the audit chat reports so they can be cross-referenced. Plan refer
 | ID | Finding | Evidence | Sev | Disposition |
 | -- | ------- | -------- | --- | ----------- |
 | H1 | No production migration path. `render.yaml` has no pre-deploy step and the image is not a validated migration runner. | `render.yaml`, `Dockerfile` L40-46, S: `SPEC.md` section 2 | High | Deferred (plan section 8, D16; `SPEC.md` section 2) |
-| H2 | Successful logins never count against any limiter, so an account holder can loop logins. Each login costs an Argon2 verify and inserts a session. Nothing purges expired sessions and there is no per-user session cap. | `auth/rate-limits.ts` L37-40, `auth/routes.ts` L111-155, `auth/session.ts` | High | Accepted for the rate rule (`SPEC.md` section 9, plan section 7 "Cap successful logins"). Session purge: Deferred (plan section 8 "session cleanup") |
+| H2 | Successful logins never count against any limiter, so an account holder can loop logins. Each login costs an Argon2 verify and inserts a session. Nothing purges expired sessions and there is no per-user session cap. | `auth/rate-limits.ts` L37-40, `auth/routes.ts` L111-155, `auth/session.ts` | High | Accepted for the rate rule (`SPEC.md` section 9, plan section 7 "Cap successful logins"). Session purge: Deferred (plan section 8 "session cleanup"). A per-user session cap: Pending, not decided and not in the remediation plan |
 | H3 | Missing indexes: `Session.userId`, `Session.expiresAt`, `Form.userId`. Later `Submission(formId, submittedAt)`. | `server/prisma/schema.prisma`, init migration | High | Declined for now (plan section 7: schema changes need a separate migration plan) |
 | H4 | `TRUST_PROXY_HOPS=1` is fixed in `render.yaml`. The real hop count on Render is unverified. | `render.yaml`, S: `SPEC.md` section 10 | Medium | Deferred (plan section 8, Milestone 4 verification) |
 
@@ -173,7 +174,7 @@ IDs come from the audit chat reports so they can be cross-referenced. Plan refer
 | ID | Finding | Evidence | Sev | Disposition |
 | -- | ------- | -------- | --- | ----------- |
 | E1 | The 500 handler logs only the error class. For Prisma every failure shows the same class name. | `error-handler.ts` L25, test in `app.test.ts` | Medium | Open |
-| E2 | No security audit trail. 401, 403 and 429 responses are not logged. | `error-handler.ts` | Medium | Pending (plan open question O1 covers request logging only) |
+| E2 | No security audit trail. 401, 403 and 429 responses are not logged. | `error-handler.ts` | Medium | Pending (plan open question O1b covers security-event logging; O1a covers general request logging) |
 | E3 | Database connection and pool failures return a generic 500. | `error-handler.ts` | Medium | Open |
 | E4 | `Retry-After` is replaced with the full window. | `auth/rate-limits.ts` `rateLimited()` | Medium | Tracked (F5) |
 | E5 | A malformed stored hash becomes a silent 401 with no log. | `auth/routes.ts` L127-136 | Low | Open |
@@ -217,7 +218,7 @@ IDs come from the audit chat reports so they can be cross-referenced. Plan refer
 | A5 | No bundle budgets. All routes imported eagerly. | `angular.json`, `app.routes.ts` | Low | Open |
 | A6 | Field errors are not linked with `aria-describedby` or `aria-invalid`. Weak focus style. | templates | Medium | Tracked (F18) |
 | A7 | `user` signal is tri-state (`undefined`, `null`, user). | `auth.service.ts` | Low | Open |
-| A8 | No `angular-eslint`. No end-to-end test. | `client/eslint.config.js` | Medium | Template lint: Tracked (F18). Playwright: Declined (plan section 7) |
+| A8 | No `angular-eslint`. No end-to-end test. | `client/eslint.config.js` | Medium | Template lint: Tracked (F18b, needs owner approval for the devDependency). Automated Playwright: Declined (plan section 7). The manual browser walkthrough I2 is still required (plan step 6) |
 | A9 | `index.html` has no description, favicon or `noscript` message. | `index.html` | Low | Open |
 | A10 | Page fields are `public` where only the template reads them. | `*.page.ts` | Low | Open |
 | F1 | Login validation errors are never rendered. | `login.page.ts` renders only `errors().form` | Medium | Tracked (F1) |
@@ -234,7 +235,7 @@ IDs come from the audit chat reports so they can be cross-referenced. Plan refer
 | P4 | JSONB columns have no CHECK constraints. | init migration | Medium | Open (schema change needs a migration plan, plan section 7) |
 | P5 | `TIMESTAMP(3)` without time zone. No length limits on text columns. | `schema.prisma` | Low | Open (same note as P4) |
 | P6 | `FieldTypeName` is a hand-written copy of the Prisma `FieldType` enum. knip also reports it as an unused exported type (EV-09). | `seed/fixtures.ts` L8-17 | Low | Open |
-| P7 | No zero-downtime migration convention. | `prisma/migrations` | Medium | Deferred (D16) |
+| P7 | No zero-downtime migration convention. | `prisma/migrations` | Medium | Deferred (D16 covers migration delivery only; a broader migration and rollback convention is not decided) |
 | P8 | `@updatedAt` and UUIDv7 defaults are client-side, so raw SQL writes bypass them. | `schema.prisma`, `seed/seed-transaction.ts` | Low | Open |
 | P9 | Login deletes then creates a session in separate statements. | `auth/routes.ts` L142-151 | Medium | Tracked (F7) |
 | P10 | No Prisma `log` configuration. | `db.ts` | Low | Open |
@@ -245,7 +246,7 @@ IDs come from the audit chat reports so they can be cross-referenced. Plan refer
 
 | ID | Finding | Evidence | Sev | Disposition |
 | -- | ------- | -------- | --- | ----------- |
-| T1 | No end-to-end browser test. | no files | Medium | Declined (Playwright, plan section 7) |
+| T1 | No end-to-end browser test. | no files | Medium | Declined for automated E2E (plan section 7). The manual browser walkthrough I2 is still required (plan step 6) |
 | T2 | Tests stub Prisma with `as unknown as PrismaClient`. | `app.test.ts`, `static.test.ts` | Low | Open |
 | T3 | No coverage reporting or thresholds. | `vitest.config.ts`, `ci.yml` | Medium | Open |
 | T4 | Production cookie attributes not asserted in the two read test files. | `auth.test.ts`, `app.test.ts` | Medium | Tracked (plan T5) |
@@ -268,7 +269,7 @@ IDs come from the audit chat reports so they can be cross-referenced. Plan refer
 | R10 | Public submission size, rate, duplicate and spam rules are underspecified. | S: `SPEC.md` | High | Deferred (plan section 8) |
 | R11 | `RATING` and `NUMBER` have no stored range or constraint. | `schema.prisma`, S: `SPEC.md` | Medium | Pending (owner decision, plan section 8) |
 | R12 | Public form fetch will be `no-store` through the global `/api` middleware. | `app.ts` L114 | Low | Open |
-| R13 | Publish and unpublish are fields of `PUT`. | S: `SPEC.md` | Low | Pending (SPEC locks the current shape) |
+| R13 | Publish and unpublish are fields of `PUT`. | S: `SPEC.md` | Low | Accepted (`SPEC.md` locks the current shape) |
 | R14 | Public DTOs and unknown-key rejection are not defined. | | Medium | Deferred (plan section 8 "DTO and unknown-key rules") |
 | R15 | UUIDv7 ids expose creation time. | `schema.prisma` | Low | Accepted (SPEC locks UUIDv7) |
 
@@ -322,7 +323,7 @@ IDs come from the audit chat reports so they can be cross-referenced. Plan refer
 | N-01 | Server has 18 unused exports and 4 unused exported types: `HEALTH_TIMEOUT_MS`, `CSP_DIRECTIVES`, `sessionCookieName`, `PASSWORD_MIN_CODE_POINTS`, `PASSWORD_MAX_CODE_POINTS`, `DEMO_EMAIL` (`auth/routes.ts`), `isExpiredAt`, `CONNECTION_TIMEOUT_MS`, `CLIENT_HEADER`, `AUTH_BODY_LIMIT`, `mapParserError`, `REQUEST_ID_HEADER`, `DEFAULT_LOCK_TIMEOUT_MS`, `MAX_LOCK_TIMEOUT_MS`, `MAX_SEED_ATTEMPTS`, `SEED_TEST_APPLICATION_NAME` (truncated in output), `delay`, `TEST_DATABASE_NAME`, and types `RegisterInput`, `FieldTypeName`, `AnswerValue`, `SeedSubmissionFixture`. | EV-09 | Low | Open |
 | N-02 | Client has 1 unused export (`CLIENT_HEADER`) and 1 unused type (`FieldIssue`). | EV-10 | Low | Open |
 | N-03 | Server `DEMO_EMAIL` in `auth/routes.ts` is an unused export and duplicates the constant in `seed/fixtures.ts` and the client login page. | EV-09, `auth/routes.ts:19`, `seed/fixtures.ts:4`, `login.page.ts:7` | Low | Open |
-| N-04 | knip reports `prisma7.config.ts` as an unused file. The Prisma CLI loads it, and `M1-verification.md` line 18 (per search output, file not read) records that. Treat as a tool false positive. | EV-09 | Info | None needed |
+| N-04 | knip reports `prisma7.config.ts` as an unused file. The Prisma CLI loads it, and `M1-verification.md` (the "Prisma config" row, checked later against the file) records that `prisma generate` loads `server/prisma7.config.ts`. Treat as a tool false positive. | EV-09 | Info | None needed |
 | N-05 | madge reports 8 cycles, all inside `generated/prisma`. No first-party cycle appears. | EV-11 | Info | None needed |
 | N-06 | Client eslint config triggers `MODULE_TYPELESS_PACKAGE_JSON` on every lint run. | EV-06 | Low | Open |
 | N-07 | Login and register pages duplicate submit and state-handling blocks (two 9-line clones). | EV-14 | Low | Open (related to F18 template work, not tracked as duplication) |
@@ -336,8 +337,8 @@ IDs come from the audit chat reports so they can be cross-referenced. Plan refer
 | V3 Web frontend security | Partial | CSP and helmet read (R). No browser check (EV-26). | X9 |
 | V4 API and web service | Partial | Section 4.8 | R1 to R15 |
 | V5 File handling | N/A | No uploads. CSV export is future work. | R7, R9 |
-| V6 Authentication | Pass for implemented routes | Argon2id parameters, NFC, dummy verify, generic 401, enumeration tests (R, O). Recovery and verification flows do not exist. | H2, L-01, S-01 |
-| V7 Session management | Pass for implemented routes | 256-bit token, SHA-256 at rest, idle and absolute expiry, `__Host-` cookie (R, O) | H2 |
+| V6 Authentication | Partial (password blocklist not read by the auditor; Pass only for what was read) | Argon2id parameters, NFC, dummy verify, generic 401, enumeration tests (R, O). Recovery and verification flows do not exist. | H2, L-01, S-01 |
+| V7 Session management | Partial (S12 and the production-cookie test are not yet written; see remediation plan steps 2 and 3) | 256-bit token, SHA-256 at rest, idle and absolute expiry, `__Host-` cookie (R, O) | H2 |
 | V8 Authorization | Partial | Design only. No owner-scoped resource routes exist. | D3 |
 | V9 Self-contained tokens | N/A | Opaque sessions | |
 | V10 OAuth and OIDC | N/A | | |
@@ -367,7 +368,7 @@ IDs come from the audit chat reports so they can be cross-referenced. Plan refer
 | Risk | Status | Basis |
 | ---- | ------ | ----- |
 | API1 Broken object level authorization | Partial | Design only (D3). No resource routes yet. |
-| API2 Broken authentication | Pass for implemented routes | Section 5, V6 |
+| API2 Broken authentication | Partial (same open evidence as V6 and V7) | Section 5, V6 |
 | API3 Broken object property level authorization | Partial | `select` used consistently (R). DTO and unknown-key rules not defined (R14). |
 | API4 Unrestricted resource consumption | Partial | Rate limits, 100 kb auth body limit (R). H2, R9, R10, X2 open. |
 | API5 Broken function level authorization | N/A | No roles |
@@ -403,7 +404,7 @@ IDs come from the audit chat reports so they can be cross-referenced. Plan refer
 | Factor | Status | Basis |
 | ------ | ------ | ----- |
 | Codebase | Pass | One repository, one deployable |
-| Dependencies | Pass | Exact pins, lockfiles, EV-04, EV-08 |
+| Dependencies | Partial | Exact pins and EV-04, EV-08 (zero audit findings). The lockfiles themselves were not inspected by the auditor |
 | Config | Partial | Environment variables used. V1 to V4. |
 | Backing services | Pass | Database through `DATABASE_URL` |
 | Build, release, run | Partial | Multi-stage build. Migration delivery open (H1). |
