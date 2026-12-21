@@ -7,7 +7,12 @@ export interface FormErrors {
   password: string | null;
 }
 
-export const NO_ERRORS: FormErrors = { form: null, name: null, email: null, password: null };
+export const NO_ERRORS: FormErrors = {
+  form: null,
+  name: null,
+  email: null,
+  password: null,
+};
 
 export const GENERIC_MESSAGE = "Something went wrong. Try again.";
 
@@ -18,6 +23,7 @@ export const MESSAGES = {
   passwordTooShort: "Use at least 15 characters.",
   passwordTooLong: "Use at most 128 characters.",
   passwordCommon: "This password is too common. Choose another.",
+  passwordMismatch: "Passwords do not match.",
 } as const;
 
 function fieldMessage(path: string, code: string): string {
@@ -48,11 +54,17 @@ export function toFormErrors(failure: ApiFailure): FormErrors {
     case "INVALID_CREDENTIALS":
       return { ...NO_ERRORS, form: "The email or password is incorrect." };
     case "EMAIL_ALREADY_REGISTERED":
-      return { ...NO_ERRORS, email: "An account with this email already exists." };
+      return {
+        ...NO_ERRORS,
+        email: "An account with this email already exists.",
+      };
     case "RATE_LIMITED":
       return { ...NO_ERRORS, form: "Too many attempts. Try again later." };
     case "NETWORK":
-      return { ...NO_ERRORS, form: "Cannot reach the server. Check your connection and try again." };
+      return {
+        ...NO_ERRORS,
+        form: "Cannot reach the server. Check your connection and try again.",
+      };
     case "VALIDATION_FAILED": {
       const errors: FormErrors = { ...NO_ERRORS };
       for (const issue of failure.fields) {
@@ -67,7 +79,10 @@ export function toFormErrors(failure: ApiFailure): FormErrors {
           errors.form = message;
         }
       }
-      return errors.name === null && errors.email === null && errors.password === null && errors.form === null
+      return errors.name === null &&
+        errors.email === null &&
+        errors.password === null &&
+        errors.form === null
         ? { ...NO_ERRORS, form: GENERIC_MESSAGE }
         : errors;
     }
