@@ -19,7 +19,9 @@
 | R-D5 | **Approved** (owner selected "keep") | D20 stays as approved (the per-IP login limiter keeps counting `400`). The lockout risk is reduced by client-side checks, not by changing the server rule. |
 | R-D6 | Follows approved D14 | `@angular/forms` stays out. Client validation is plain TypeScript. |
 | R-D7 | **Proposed, not yet confirmed by the owner** | Compose is documented as reachable at `http://localhost:3000` only; `127.0.0.1:3000` gets `403` by design (D10 unchanged). Supporting both origins would change D10 and needs an explicit owner decision. |
-| R-D8 | **Proposed, not yet confirmed by the owner** | Terminal commands follow `AGENTS.md` and `manual-terminal-execution.mdc`: approving a step does not by itself authorize commands. The owner may authorize a defined verification set per step; the proposed set is `typecheck`, `lint`, `test`, `build`, `npm audit` and read-only git. Anything that starts or leaves containers running, resets a database, deploys or writes to git needs its own explicit owner approval (git writes stay banned). |
+| R-D8 | **Approved: owner runs every command** (owner answered "none") | Terminal commands follow `AGENTS.md` and `manual-terminal-execution.mdc`. The agent prepares commands and the owner runs them and pastes the output. Read-only git by the agent is allowed (`git-readonly.mdc`). Git writes stay banned. |
+| R-D10 | **Approved** (owner answered "go") | Step 1 (client fixes) is authorized alone. Steps 2 to 6 each need their own approval. |
+| R-D11 | **Approved** (owner answered "500") | O6: when `req.ip` is undefined in the rate limiter, the request fails closed with `500`. Applied in step 3. |
 | R-D9 | **Proposed, not yet confirmed by the owner** | Registration does not remove a session the browser already holds; only login does (D4(b) as approved). Recorded as accepted behaviour unless the owner asks otherwise. |
 
 ## 2. Deviations from approved text (written record)
@@ -35,7 +37,7 @@
 
 ## 3. Findings (fixed in steps 1 to 5)
 
-Confirmed defects are F1 to F16. F17 and F18b are preventive. F18a and F19 are quality fixes.
+Confirmed findings are F1 to F16. They include functional defects, configuration weaknesses, architectural findings (F14, F15) and a documentation defect (F16). F17 and F18b are preventive. F18a and F19 are quality fixes.
 
 | ID | Finding | Evidence |
 | -- | ------- | -------- |
@@ -81,12 +83,14 @@ Confirmed defects are F1 to F16. F17 and F18b are preventive. F18a and F19 are q
 | Step | Work | Notes |
 | ---- | ---- | ----- |
 | 0 | This plan, the `AGENTS.md` rule and the approval-wording fix | Done |
-| 1 | **Client fixes** F1, F2, F3, F4, F11, F18a, T9 | Lightweight checks for non-empty and email format on login and registration; registration also shows the 15-character helper. Login adds no minimum length (D2). No `@angular/forms` (D14). Registration `name`, `email` and `password` errors all display. Read input values from the DOM at submit time as a defensive change with a regression test; real autofill reproduction stays O2 |
+| 1 | **Client fixes** F1, F2, F3, F4, F11, F18a, T9 | Lightweight checks for non-empty and email format on login and registration; registration also shows the 15-character helper. Login adds no minimum length (D2). No `@angular/forms` (D14). Registration `name`, `email` and `password` errors all display. Registration also checks password length locally (15 to 128 characters per `SPEC.md` line 280; the server counts code points, `password-policy.ts`); the blocklist stays server-side; login keeps no minimum. The startup `/me` timeout (F4) must end in a recoverable failure state: the app still bootstraps and renders, and recovers when the server becomes available. The test proves bootstrap completes after the timeout, not only that the request times out. Read input values from the DOM at submit time as a defensive change with a regression test; real autofill reproduction stays O2 |
 | 2 | **Session evidence** T1 (S12), T2, T3 | Runs before the server fixes because S12 is the only proof of the plan 8.2 argument. S12 uses the direct `pg` dependency already in `server/package.json`; no new dependency. If S12(d) or S12(e) fails, stop and revise plan 8.2 with the owner before more code relies on it |
-| 3 | **Server fixes** F5, F6, F7, F8, F9, F10, F12, F13, DV4, T4, T5, T6, T8, T10, T11 | Keep every approved status and contract. Does not touch name or email validation (O3 and O4 stay open and unchanged). F5 changes only the header value. F7 is one transaction (create the new session and delete the old one, both or neither; the cookie is set only after commit). F8 needs an explicit missing-address policy, not another shared fallback. F10 maps Zod issues to Formline-owned codes. F12 fails startup in production when `staticDir/index.html` is missing |
+| 3 | **Server fixes** F5, F6, F7, F8, F9, F10, F12, F13, DV4, T4, T5, T6, T8, T10, T11 | Keep every approved status and contract. Does not touch name or email validation (O3 and O4 stay open and unchanged). F5 changes only the header value. F7 is one transaction (create the new session and delete the old one, both or neither; the cookie is set only after commit), with a test that a failed transaction sends no `Set-Cookie`. F8 fails closed with `500` when the address is missing (R-D11), not another shared fallback. F10 maps Zod issues to Formline-owned codes. F12 fails startup in production when `staticDir/index.html` is missing |
 | 4 | **Auth Option B refactor** F14, F15, T7 | **Precondition: steps 2 and 3 are green.** Dependency direction: routes -> auth service -> repository contracts -> Prisma implementations. Routes do not import Prisma; services import neither Express nor Prisma; password policy returns a code and the HTTP mapping to `ApiError` happens in the layer above; typed request context replaces the `res.locals` casts. Transaction ownership is decided before the refactor (O5). Add a small import-boundary lint rule. Behaviour identical; all tests green before and after. No generic repository base, no DI container, no new dependencies |
-| 5 | **Config and docs** F16, F17, F19, DV5, DV6, Compose note (R-D7), D12 `Secure`-cookie note | Revert `fonts: false`. Send `Cache-Control: immutable` only for fingerprinted file names. Rename `client/eslint.config.js` to `.mjs` (owner OK). Update the decision-register rows and every plan paragraph and test row still describing the old D1, D6, D9 and D22 behaviour, the `docker run` line and the Compose cookie note. Record the deviations (section 2) in the PR description. Angular template lint (F18b) only if the owner approves the new devDependency |
+| 5 | **Config and docs** F16, F17, F19, DV5, DV6, Compose note (R-D7), D12 `Secure`-cookie note | Revert `fonts: false`, then check the production build afterwards (revert is conditional on that build succeeding). Send `Cache-Control: immutable` only for fingerprinted file names. Rename `client/eslint.config.js` to `.mjs` (owner OK). Update the decision-register rows and every plan paragraph and test row still describing the old D1, D6, D9 and D22 behaviour, the `docker run` line and the Compose cookie note. Record the deviations (section 2) in the PR description. Angular template lint (F18b) only if the owner approves the new devDependency |
 | 6 | **Acceptance** | Owner browser walkthrough I2 (manual, required; declining automated Playwright coverage does not remove it) and CSP console check J3; D12 Compose `Secure`-cookie check; Render Blueprint validation; green CI and client `npm audit` on the final head. Slice 5 verification record only with owner approval |
+
+Step 1 status: written and verified by the owner's run in `client/` on 2026-12-21: `npm run typecheck` built, `npm run lint` passed (only the `MODULE_TYPELESS_PACKAGE_JSON` warning, F19, step 5), `npm test` passed (3 files, 51 tests), `npm run build` built (main 246.85 kB raw). Not verified: the manual browser walkthrough (I2, step 6). Step 2 needs its own owner approval.
 
 Terminal commands: see R-D8. Until the owner confirms R-D8, every verification command needs the owner's explicit go.
 
@@ -99,7 +103,8 @@ Terminal commands: see R-D8. Until the owner confirms R-D8, every verification c
 | O2 | Browser autofill and the back-button cache are hypotheses until reproduced in a real browser. Reproduce first, then decide whether any change is needed beyond reading values at submit time |
 | O3 | Name length: 100 UTF-16 units (today) or 100 code points? Should control characters be rejected? (Spec text decides; not assumed.) Not changed in any step |
 | O4 | Email canonicalization beyond lowercase (NFC, other)? Not changed in any step |
-| O5 | Auth transaction ownership for step 4: a small transaction port that the service uses, or one atomic repository operation (for example "replace session")? Recommendation: the atomic repository operation for Auth now, a transaction port when Forms needs multi-repository writes |
+| O5 | Auth transaction ownership for step 4: a small transaction port that the service uses, or one atomic repository operation (for example "replace session")? Recommendation: the atomic repository operation for Auth now (for example `replaceSessionForLogin`), a transaction port when Forms needs multi-repository writes. Decide before step 4 |
+| O6 | Answered: fail closed with `500` (R-D11) |
 
 ## 7. Reviewer claims checked and not adopted
 
@@ -114,6 +119,7 @@ Terminal commands: see R-D8. Until the owner confirms R-D8, every verification c
 | Redis, global rate limiter, Pino, CodeQL, SBOM, automated Playwright, branded IDs, event bus | Not required for Module 3; backlog. The manual I2 walkthrough is still required (step 6) |
 | Cap successful logins | Locked SPEC rule. A per-user session cap is a separate question, not decided and not in this plan |
 | Support both `localhost` and `127.0.0.1` | Would change D10 (see R-D7) |
+
 ## 8. Review item dispositions
 
 | Item | Disposition |
@@ -124,7 +130,7 @@ Terminal commands: see R-D8. Until the owner confirms R-D8, every verification c
 | S-20 (CSP without `upgrade-insecure-requests`) | Accepted; `static.test.ts` asserts it is absent; Compose over HTTP depends on it (D12 note in step 5) |
 | S-22 (`X-Request-Id` on static files) | DV4 |
 | S-25 (top-level `await`) | Resolved: `"type": "module"`, `NodeNext`, the container started in the smoke run |
-| S-27 (test clocks) | Resolved: `auth.test.ts` uses the real clock; `session.test.ts` passes a fixed `now` explicitly |
+| S-27 (test clocks) | Partly resolved: `auth.test.ts` uses the real clock; `session.test.ts` passes a fixed `now`. Rule going forward: new session-expiry tests pass `now` explicitly |
 | S-28 (open handles) | Resolved: `express-rate-limit/dist/index.cjs:190` calls `this.interval.unref?.()` on its cleanup timer |
 | S-30 (B4/H1 source checks) | T7 |
 | L-02 (register keeps a held session) | R-D9 |
