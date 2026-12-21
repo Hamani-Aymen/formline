@@ -1,6 +1,6 @@
 # Module 3 remediation plan
 
-**Status:** documentation only. Nothing in this file is implemented. Implementation of each step below needs the owner's go, one step at a time. Approving a step does not approve the next one.
+**Status:** Steps 1 to 5 are implemented and verified by the owner's runs (see the status notes after section 5), except DV6 (stale rows in `M1-module-3-plan.md`), which is still open. Step 6 is the owner's acceptance.
 
 **Base:** feature branch `feat/m1-module-3-auth-shell`, branch base `a4ce2a6` (merge-base with `develop`). Module 3 slices 1 to 4 are committed. This plan covers corrective commits on top of them.
 
@@ -91,6 +91,20 @@ Confirmed findings are F1 to F16. They include functional defects, configuration
 | 6 | **Acceptance** | Owner browser walkthrough I2 (manual, required; declining automated Playwright coverage does not remove it) and CSP console check J3; D12 Compose `Secure`-cookie check; Render Blueprint validation; green CI and client `npm audit` on the final head. Slice 5 verification record only with owner approval |
 
 Step 1 status: written and verified by the owner's run in `client/` on 2026-12-21: `npm run typecheck` built, `npm run lint` passed (only the `MODULE_TYPELESS_PACKAGE_JSON` warning, F19, step 5), `npm test` passed (3 files, 55 tests, after the late-401 and email-limit follow-ups), `npm run build` built (main 247.03 kB raw). Not verified: the manual browser walkthrough (I2, step 6). Step 2 needs its own owner approval.
+
+Steps 2 to 5 status (owner message "go finish all nessecary codechanges in one go", 2026-12-21): **written and verified by the owner's runs on 2026-12-21.**
+- Server: `npm run typecheck` clean, `npm run lint` clean, `npm test` 20 files passed and 1 skipped (`seed-fresh-db.test.ts`), 234 tests passed and 1 skipped, `npm audit` 0 vulnerabilities.
+- S12 (`session-concurrency.test.ts`, 4 tests) passed: isolation premise `read committed`, (a) and (d), (b), (c) and (e). The plan 8.2 argument holds against real PostgreSQL.
+- Client: `typecheck`, `lint` (no `MODULE_TYPELESS_PACKAGE_JSON` warning), `npm test` (55 tests) and `npm run build` (main 247.03 kB) passed with `fonts: false` removed and `eslint.config.mjs`.
+- Correction found by the run: `body-parser` decodes `br`, so the unsupported-encoding test uses `Content-Encoding: compress` (as plan F5a says).
+- Not verified: CI on the head commit, the manual browser walkthrough (I2), the CSP console check, the Compose `Secure`-cookie check, Render Blueprint validation (step 6).
+
+| Step | Written | Not done |
+| ---- | ------- | -------- |
+| 2 | `auth/session-concurrency.test.ts` (S12 a to e plus the isolation premise, `testing/query-log.ts`), `auth/session.test.ts` (T2 rewrite, T3 S11 to S11f over real PostgreSQL, exact boundaries) | S12 passed (see above) |
+| 3 | F5 to F10, F12, F13, DV4, T4, T5, T6, T8, T10, T11: `auth/rate-limits.ts`, `schemas.ts`, `app.ts` (`authService` test seam, `/api` request id, fingerprinted cache control), `env.ts`, `static-dir.ts`, `auth/auth-http.test.ts` (no database), `auth/repositories.test.ts` | None known |
+| 4 | Option B: `auth/auth.service.ts`, `user.repository.ts`, `session.repository.ts`, `request-context.ts`, HTTP-only `routes.ts`; boundary rules in `server/eslint.config.js` | O5 recommendation (atomic repository operation) applied without an owner answer; both reviewers agreed |
+| 5 | F16 (`M1-verification.md` docker run), F19 (`client/eslint.config.mjs`), DV5 (`fonts: false` removed), Compose note (`docker-compose.yml`) | DV6 (stale D1, D6, D9, D22 rows and 8.2, 8.3, S2, S11 text in `M1-module-3-plan.md`); the revert of `fonts` is conditional on the owner's production build succeeding |
 
 Terminal commands: see R-D8 (approved: the owner runs every command).
 
