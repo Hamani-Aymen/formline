@@ -1,3 +1,4 @@
 # Gitleaks false positive: "secretsecretsecret" is an entry in the password blocklist (a list of
-# passwords the server rejects), not a credential. Fingerprint = commit:file:rule:line.
-048a0635a32e059ae28facd6424b0bf0d207ca43:server/src/auth/password-blocklist.ts:generic-api-key:92
+# passwords the server rejects), not a credential. Global fingerprint = file:rule:line, so it
+# still matches after a squash or rebase. Findings on other lines or files are not suppressed.
+server/src/auth/password-blocklist.ts:generic-api-key:92
