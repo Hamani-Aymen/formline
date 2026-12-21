@@ -54,8 +54,11 @@ afterEach(async () => {
   // A failed test must not leave the holder inside a transaction holding locks. Rolling back
   // releases any seed still blocked, and every started seed is awaited so it cannot keep writing
   // while the next test resets the demo data.
-  await holder.query("ROLLBACK");
-  await Promise.allSettled(startedSeeds.splice(0));
+  try {
+    await holder.query("ROLLBACK");
+  } finally {
+    await Promise.allSettled(startedSeeds.splice(0));
+  }
 });
 
 function startSeed(client: PrismaClient, options?: SeedOptions): { promise: Promise<SeedResult>; state: { settled: boolean } } {

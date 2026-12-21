@@ -50,7 +50,8 @@ describe.skipIf(!ENABLED)("first-ever seed on a fresh database", () => {
       // After COMMIT this ROLLBACK is a harmless "no transaction in progress" warning. After an
       // early failure it releases the table lock. The seeds are awaited in a nested `finally`, so
       // they are settled before the clients are disconnected even if the ROLLBACK itself throws.
-      // The original failure is still the one reported.
+      // If the ROLLBACK throws while the test is already failing, the ROLLBACK error is the one
+      // reported (it only fails if the connection is lost).
       try {
         await side.query("ROLLBACK");
       } finally {

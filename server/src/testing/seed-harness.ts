@@ -49,8 +49,8 @@ export async function waitForSeedLockWait(
 ): Promise<void> {
   const deadline = Date.now() + timeoutMs;
   while (Date.now() < deadline) {
-    // Inside an open transaction PostgreSQL freezes pg_stat_activity at the first read. Without this
-    // call a poll made before the seeds connect would keep seeing that old picture.
+    // PostgreSQL caches the statistics snapshot within a transaction. Without this call a poll made
+    // before the seeds connect would keep seeing that old picture.
     await side.query("SELECT pg_stat_clear_snapshot()");
     const result = await side.query<{ waiting: string }>(
       `SELECT count(*) AS waiting FROM pg_stat_activity
