@@ -18,11 +18,11 @@
 | R-D4 | **Approved** (owner selected "yes") | `AGENTS.md` gets a narrow architecture rule (applied, "Implementation" section). |
 | R-D5 | **Approved** (owner selected "keep") | D20 stays as approved (the per-IP login limiter keeps counting `400`). The lockout risk is reduced by client-side checks, not by changing the server rule. |
 | R-D6 | Follows approved D14 | `@angular/forms` stays out. Client validation is plain TypeScript. |
-| R-D7 | **Proposed, not yet confirmed by the owner** | Compose is documented as reachable at `http://localhost:3000` only; `127.0.0.1:3000` gets `403` by design (D10 unchanged). Supporting both origins would change D10 and needs an explicit owner decision. |
+| R-D7 | **Approved** (owner delegated the technical choice to the agent recommendation in chat, 2026-12-21) | Compose is documented as reachable at `http://localhost:3000` only; `127.0.0.1:3000` gets `403` by design (D10 unchanged). Supporting both origins would change D10 and needs an explicit owner decision. |
 | R-D8 | **Approved: owner runs every command** (owner answered "none") | Terminal commands follow `AGENTS.md` and `manual-terminal-execution.mdc`. The agent prepares commands and the owner runs them and pastes the output. Read-only git by the agent is allowed (`git-readonly.mdc`). Git writes stay banned. |
 | R-D10 | **Approved** (owner answered "go") | Step 1 (client fixes) is authorized alone. Steps 2 to 6 each need their own approval. |
 | R-D11 | **Approved** (owner answered "500") | O6: when `req.ip` is undefined in the rate limiter, the request fails closed with `500`. Applied in step 3. |
-| R-D9 | **Proposed, not yet confirmed by the owner** | Registration does not remove a session the browser already holds; only login does (D4(b) as approved). Recorded as accepted behaviour unless the owner asks otherwise. |
+| R-D9 | **Approved** (owner: "it was already approved", delegated, chat 2026-12-21) | Registration does not remove a session the browser already holds; only login does (D4(b) as approved). Recorded as accepted behaviour. |
 
 ## 2. Deviations from approved text (written record)
 
@@ -116,16 +116,16 @@ Steps 2 to 5 status (owner message "go finish all nessecary codechanges in one g
 
 Terminal commands: see R-D8 (approved: the owner runs every command).
 
-## 6. Open questions for the owner (not decided; do not assume)
+## 6. Owner questions and answers (O2 stays open until reproduced in a real browser)
 
 | ID | Question |
 | -- | -------- |
-| O1a | General request logging: error logs only (today), or one safe line per request (method, path without query, status, request id; no cookies, body or credentials)? |
-| O1b | Security-event logging: should failed logins, `403` guard rejections and `429` limits be logged (safe fields only, no emails, passwords, cookies or hashes)? |
+| O1a | **Delegated to the agent (owner: "do whatever you suggest", 2026-12-21).** Recommendation applied: keep error logs only for this PR (no new code); the request id stays in the 500 handler log; DV3 stays a documented deviation; a safe one-line-per-request access log (method, path without query, status, request id; no cookies, body or credentials) is deferred to a later milestone. |
+| O1b | **Delegated to the agent (same chat answer).** Recommendation applied: no security-event logging in this PR (no new code); deferred together with O1a, safe fields only when added (no emails, passwords, cookies or hashes). |
 | O2 | Browser autofill and the back-button cache are hypotheses until reproduced in a real browser. Reproduce first, then decide whether any change is needed beyond reading values at submit time |
-| O3 | Name length: 100 UTF-16 units (today) or 100 code points? Should control characters be rejected? (Spec text decides; not assumed.) Not changed in any step |
-| O4 | Email canonicalization beyond lowercase (NFC, other)? Not changed in any step |
-| O5 | **Applied without an owner answer; owner to ratify or reverse.** Auth transaction ownership for step 4: a small transaction port that the service uses, or one atomic repository operation (for example "replace session")? Recommendation: the atomic repository operation for Auth now (for example `replaceSessionForLogin`), a transaction port when Forms needs multi-repository writes. Decide before step 4 |
+| O3 | **Delegated to the agent (owner: "I don't care", 2026-12-21).** Recommendation applied: no change; behaviour stays as implemented (100 UTF-16 units, no new control-character rule). Revisit only if the spec text requires otherwise. |
+| O4 | **Delegated to the agent (same chat answer).** Recommendation applied: no change; lowercase only, as implemented. |
+| O5 | **Ratified** (owner: "do whatever you suggest", 2026-12-21; both reviewers had agreed). Applied without an earlier owner answer. Auth transaction ownership for step 4: a small transaction port that the service uses, or one atomic repository operation (for example "replace session")? Recommendation: the atomic repository operation for Auth now (for example `replaceSessionForLogin`), a transaction port when Forms needs multi-repository writes. Decide before step 4 |
 | O6 | Answered: fail closed with `500` (R-D11) |
 
 ## 7. Reviewer claims checked and not adopted
