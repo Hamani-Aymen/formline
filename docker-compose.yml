@@ -2,6 +2,10 @@
 name: formline
 
 # Production-like local stack: the app runs as NODE_ENV=production (same-origin, no CORS).
+# Open the app at http://localhost:3000. The origin guard compares against CLIENT_ORIGIN exactly,
+# so http://127.0.0.1:3000 is answered with 403 by design. Production sessions use a `Secure`
+# `__Host-` cookie, which a browser only stores over HTTPS or on http://localhost (not every
+# browser accepts it there; Safari may not). Confirm in the browser walkthrough.
 # Browser development against the Angular dev server uses `npm run dev` on the host with `.env`.
 services:
   db:
