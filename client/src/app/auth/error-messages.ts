@@ -9,28 +9,37 @@ export interface FormErrors {
 
 export const NO_ERRORS: FormErrors = { form: null, name: null, email: null, password: null };
 
-const GENERIC = "Something went wrong. Try again.";
+export const GENERIC_MESSAGE = "Something went wrong. Try again.";
+
+export const MESSAGES = {
+  email: "Enter a valid email address.",
+  name: "Enter your name (up to 100 characters).",
+  passwordRequired: "Enter your password.",
+  passwordTooShort: "Use at least 15 characters.",
+  passwordTooLong: "Use at most 128 characters.",
+  passwordCommon: "This password is too common. Choose another.",
+} as const;
 
 function fieldMessage(path: string, code: string): string {
   switch (code) {
     case "PASSWORD_TOO_SHORT":
-      return "Use at least 15 characters.";
+      return MESSAGES.passwordTooShort;
     case "PASSWORD_TOO_LONG":
-      return "Use at most 128 characters.";
+      return MESSAGES.passwordTooLong;
     case "PASSWORD_COMMON":
-      return "This password is too common. Choose another.";
+      return MESSAGES.passwordCommon;
     default:
       break;
   }
   switch (path) {
     case "email":
-      return "Enter a valid email address.";
+      return MESSAGES.email;
     case "name":
-      return "Enter your name (up to 100 characters).";
+      return MESSAGES.name;
     case "password":
-      return "Enter your password.";
+      return MESSAGES.passwordRequired;
     default:
-      return GENERIC;
+      return GENERIC_MESSAGE;
   }
 }
 
@@ -59,10 +68,10 @@ export function toFormErrors(failure: ApiFailure): FormErrors {
         }
       }
       return errors.name === null && errors.email === null && errors.password === null && errors.form === null
-        ? { ...NO_ERRORS, form: GENERIC }
+        ? { ...NO_ERRORS, form: GENERIC_MESSAGE }
         : errors;
     }
     default:
-      return { ...NO_ERRORS, form: GENERIC };
+      return { ...NO_ERRORS, form: GENERIC_MESSAGE };
   }
 }

@@ -1,11 +1,12 @@
 import { HttpClient, provideHttpClient, withInterceptors } from "@angular/common/http";
 import { HttpTestingController, provideHttpClientTesting } from "@angular/common/http/testing";
+import { ApplicationInitStatus, inject, provideAppInitializer } from "@angular/core";
 import { TestBed } from "@angular/core/testing";
 import { Router, provideRouter, type UrlTree } from "@angular/router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authGuard, guestGuard } from "./auth.guards";
 import { authInterceptor } from "./auth.interceptor";
-import { AuthService } from "./auth.service";
+import { AuthService, STARTUP_TIMEOUT_MS } from "./auth.service";
 
 const USER = { id: "u1", email: "a@example.com", name: "A" };
 
@@ -67,6 +68,92 @@ describe("AuthService startup", () => {
     await Promise.all([first, second]);
     expect(auth.user()).toEqual(USER);
   });
+
+  it("gives up after the startup timeout and records the failure", async () => {
+    vi.useFakeTimers();
+    try {
+      const { auth, ctrl } = setup();
+      const done = auth.initialize();
+      const request = ctrl.expectOne("/api/auth/me");
+      await vi.advanceTimersByTimeAsync(STARTUP_TIMEOUT_MS);
+      await done;
+      expect(request.cancelled).toBe(true);
+      expect(auth.user()).toBeNull();
+      expect(auth.initFailed()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("lets Angular finish bootstrapping when the startup call never answers", async () => {
+    vi.useFakeTimers();
+    try {
+      TestBed.configureTestingModule({
+        providers: [
+          provideRouter([]),
+          provideHttpClient(withInterceptors([authInterceptor])),
+          provideHttpClientTesting(),
+          provideAppInitializer(() => inject(AuthService).initialize()),
+        ],
+      });
+      const ctrl = TestBed.inject(HttpTestingController);
+      const status = TestBed.inject(ApplicationInitStatus);
+      ctrl.expectOne("/api/auth/me");
+      expect(status.done).toBe(false);
+      await vi.advanceTimersByTimeAsync(STARTUP_TIMEOUT_MS);
+      await status.donePromise;
+      expect(status.done).toBe(true);
+      expect(TestBed.inject(AuthService).initFailed()).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it("clears the failure state after a later successful login", async () => {
+    const { auth, ctrl } = setup();
+    const done = auth.initialize();
+    ctrl.expectOne("/api/auth/me").flush({}, { status: 500, statusText: "Server Error" });
+    await done;
+    expect(auth.initFailed()).toBe(true);
+
+    const attempt = auth.login("a@example.com", "some password value");
+    ctrl.expectOne("/api/auth/login").flush({ user: USER });
+    await attempt;
+    expect(auth.initFailed()).toBe(false);
+    expect(auth.user()).toEqual(USER);
+  });
+});
+
+describe("AuthService logout", () => {
+  it("clears the user only after the server answered", async () => {
+    const { auth, ctrl } = setup();
+    auth.user.set(USER);
+    const attempt = auth.logout();
+    const request = ctrl.expectOne("/api/auth/logout");
+    expect(request.request.headers.get("X-Formline-Request")).toBe("1");
+    expect(auth.user()).toEqual(USER);
+    request.flush(null, { status: 204, statusText: "No Content" });
+    await attempt;
+    expect(auth.user()).toBeNull();
+  });
+
+  it("keeps the user signed in and rejects when the server answers 500", async () => {
+    const { auth, ctrl } = setup();
+    auth.user.set(USER);
+    const attempt = auth.logout();
+    ctrl.expectOne("/api/auth/logout").flush({}, { status: 500, statusText: "Server Error" });
+    await expect(attempt).rejects.toBeDefined();
+    expect(auth.user()).toEqual(USER);
+  });
+
+  it("keeps the user signed in and rejects on a network error", async () => {
+    const { auth, ctrl } = setup();
+    auth.user.set(USER);
+    const attempt = auth.logout();
+    ctrl.expectOne("/api/auth/logout").error(new ProgressEvent("error"));
+    await expect(attempt).rejects.toBeDefined();
+    expect(auth.user()).toEqual(USER);
+  });
 });
 
 describe("authInterceptor", () => {
@@ -99,6 +186,28 @@ describe("authInterceptor", () => {
     ctrl.expectOne("/api/forms").flush({}, { status: 401, statusText: "Unauthorized" });
     expect(auth.user()).toBeNull();
     expect(navigate).toHaveBeenCalledWith("/login");
+  });
+
+  it.each([403, 429, 500])("keeps the user signed in and does not redirect on a %i", (status) => {
+    const { http, ctrl, auth, router } = fixture;
+    auth.user.set(USER);
+    const navigate = vi.spyOn(router, "navigateByUrl").mockResolvedValue(true);
+    http.get("/api/forms").subscribe({ error: () => undefined });
+    ctrl.expectOne("/api/forms").flush({}, { status, statusText: "Error" });
+    expect(auth.user()).toEqual(USER);
+    expect(navigate).not.toHaveBeenCalled();
+  });
+
+  it("navigates to /login once when several requests answer 401 together", () => {
+    const { http, ctrl, auth, router } = fixture;
+    auth.user.set(USER);
+    const navigate = vi.spyOn(router, "navigateByUrl").mockResolvedValue(true);
+    http.get("/api/forms").subscribe({ error: () => undefined });
+    http.get("/api/forms/1").subscribe({ error: () => undefined });
+    ctrl.expectOne("/api/forms").flush({}, { status: 401, statusText: "Unauthorized" });
+    ctrl.expectOne("/api/forms/1").flush({}, { status: 401, statusText: "Unauthorized" });
+    expect(auth.user()).toBeNull();
+    expect(navigate).toHaveBeenCalledTimes(1);
   });
 
   it("does not redirect when a login attempt answers 401", async () => {
