@@ -17,11 +17,13 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
     withCredentials: true,
     ...(MUTATING_METHODS.has(req.method) ? { setHeaders: { [CLIENT_HEADER]: "1" } } : {}),
   });
+  // The sign-in this request was sent under. A late 401 from an older sign-in must not clear a newer one.
+  const sentUnder = auth.currentGeneration();
   return next(outgoing).pipe(
     catchError((error: unknown) => {
       if (error instanceof HttpErrorResponse && error.status === 401 && !req.context.get(SKIP_SIGNED_OUT_REDIRECT)) {
         // Concurrent 401s: only the call that actually signs the user out navigates.
-        if (auth.clearUser()) {
+        if (auth.clearUser(sentUnder)) {
           void router.navigateByUrl("/login");
         }
       }

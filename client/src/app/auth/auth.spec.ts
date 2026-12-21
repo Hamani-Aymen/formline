@@ -210,6 +210,25 @@ describe("authInterceptor", () => {
     expect(navigate).toHaveBeenCalledTimes(1);
   });
 
+  it("ignores a late 401 from an older sign-in after the user signed in again", async () => {
+    const { http, ctrl, auth, router } = fixture;
+    auth.user.set(USER);
+    const navigate = vi.spyOn(router, "navigateByUrl").mockResolvedValue(true);
+    http.get("/api/forms").subscribe({ error: () => undefined });
+    http.get("/api/forms/1").subscribe({ error: () => undefined });
+    ctrl.expectOne("/api/forms").flush({}, { status: 401, statusText: "Unauthorized" });
+    expect(auth.user()).toBeNull();
+    expect(navigate).toHaveBeenCalledTimes(1);
+
+    const again = auth.login("a@example.com", "some password value");
+    ctrl.expectOne("/api/auth/login").flush({ user: USER });
+    await again;
+
+    ctrl.expectOne("/api/forms/1").flush({}, { status: 401, statusText: "Unauthorized" });
+    expect(auth.user()).toEqual(USER);
+    expect(navigate).toHaveBeenCalledTimes(1);
+  });
+
   it("does not redirect when a login attempt answers 401", async () => {
     const { ctrl, auth, router } = fixture;
     const navigate = vi.spyOn(router, "navigateByUrl");
