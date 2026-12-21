@@ -1,5 +1,9 @@
 import type { PrismaClient } from "../../generated/prisma/client.js";
-import { SESSION_IDLE_MS, SESSION_TOUCH_MS, type SessionStore } from "./session.js";
+import {
+  SESSION_IDLE_MS,
+  SESSION_TOUCH_MS,
+  type SessionStore,
+} from "./session.js";
 
 // Prisma implementations of the session persistence the auth module needs. Nothing here decides
 // policy: the expiry algorithm lives in `session.ts`, the use cases in `auth.service.ts`.
@@ -19,13 +23,19 @@ export function createPrismaSessionStore(prisma: PrismaClient): SessionStore {
       });
     },
     async findStateById(id) {
-      return prisma.session.findUnique({ where: { id }, select: { lastSeenAt: true, expiresAt: true } });
+      return prisma.session.findUnique({
+        where: { id },
+        select: { lastSeenAt: true, expiresAt: true },
+      });
     },
     async deleteIfExpired(id, now) {
       const result = await prisma.session.deleteMany({
         where: {
           id,
-          OR: [{ expiresAt: { lte: now } }, { lastSeenAt: { lte: new Date(now.getTime() - SESSION_IDLE_MS) } }],
+          OR: [
+            { expiresAt: { lte: now } },
+            { lastSeenAt: { lte: new Date(now.getTime() - SESSION_IDLE_MS) } },
+          ],
         },
       });
       return result.count;
@@ -34,7 +44,10 @@ export function createPrismaSessionStore(prisma: PrismaClient): SessionStore {
       const result = await prisma.session.updateMany({
         where: {
           id,
-          lastSeenAt: { lt: new Date(now.getTime() - SESSION_TOUCH_MS), gt: new Date(now.getTime() - SESSION_IDLE_MS) },
+          lastSeenAt: {
+            lt: new Date(now.getTime() - SESSION_TOUCH_MS),
+            gt: new Date(now.getTime() - SESSION_IDLE_MS),
+          },
           expiresAt: { gt: now },
         },
         data: { lastSeenAt: now },
@@ -57,18 +70,27 @@ export interface SessionRepository {
    * Creates the new session and removes the session the browser already held (D4(b)), in one
    * transaction: both happen or neither does.
    */
-  replaceForLogin(created: NewSession, replacedTokenHash: string | undefined): Promise<void>;
+  replaceForLogin(
+    created: NewSession,
+    replacedTokenHash: string | undefined,
+  ): Promise<void>;
   deleteByTokenHash(tokenHash: string): Promise<void>;
 }
 
-export function createPrismaSessionRepository(prisma: PrismaClient): SessionRepository {
+export function createPrismaSessionRepository(
+  prisma: PrismaClient,
+): SessionRepository {
   return {
     async replaceForLogin(created, replacedTokenHash) {
       await prisma.$transaction(async (tx) => {
-        await tx.session.create({ data: created });
+        // The delete runs first so that a failing create has something to roll back: without
+        // the transaction a failed create would leave the user with no session at all.
         if (replacedTokenHash !== undefined) {
-          await tx.session.deleteMany({ where: { tokenHash: replacedTokenHash } });
+          await tx.session.deleteMany({
+            where: { tokenHash: replacedTokenHash },
+          });
         }
+        await tx.session.create({ data: created });
       });
     },
     async deleteByTokenHash(tokenHash) {
