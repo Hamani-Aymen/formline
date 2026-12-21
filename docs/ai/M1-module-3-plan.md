@@ -1,16 +1,16 @@
 # Milestone 1, Module 3 plan: Authentication and Authenticated Application Shell
 
-Status: **PLAN ONLY (revision 8).** No `src/` code, test, schema, migration, workflow, Dockerfile, dependency, `SPEC.md` or `M1-verification.md` change is authorized by this document. Implementation needs a separate owner approval that names this revision and its commit hash, and that names every workflow or Dockerfile change it covers.
+Status: **revision 8 plus owner approvals (section 15.1); implementation of slices 1 to 4 is owner-authorized in chat (2026-12-21).** This document itself changes no code. The approval covers what 15.1 lists and excludes D16 and the D20 benchmark threshold. No schema or migration change is authorized (D17), and no `SPEC.md` or `M1-verification.md` change is authorized except the slice 5 rows the owner approves later.
 
-Facts in this plan cite a repository file and line, installed library source, or a documentation URL. What is not verified is listed in the first table of section 2.7 (the second table there lists what was verified from documentation and installed source). Recommendations are not decisions: the decision register (section 15) has no approved row until the owner approves it.
+Facts in this plan cite a repository file and line, installed library source, or a documentation URL. What is not verified is listed in the first table of section 2.7 (the second table there lists what was verified from documentation and installed source). Recommendations are not decisions: a decision register row is approved only where the owner's approval is recorded in section 15.1.
 
 Branch: `feat/m1-module-3-auth-shell`, created by the owner from `develop` at `a4ce2a6`. Implementation must never happen on `develop` (see `.cursor/rules/branch-workflow.mdc`).
 
-**Gates still open:**
+**Gates:**
 
-1. Owner review and approval of this plan, including the decisions in section 15.
-2. The implementation approval that names the approved revision and commit hash.
-3. Separate approval for any change to `.github/workflows/ci.yml`, `Dockerfile`, `docker-compose.yml`, `render.yaml`, `client/package.json` (new dependency) or `angular.json`.
+1. Owner approval of the decisions: **given** (15.1), except D16 and the D20 benchmark threshold (Milestone 4).
+2. Implementation approval: **given in chat, commit hash waived by the owner** (15.1).
+3. Changes to `.github/workflows/ci.yml`, `Dockerfile`, `docker-compose.yml`, `render.yaml`, `client/package.json` and `angular.json`: **covered** only as far as 15.1 and the slice descriptions in 13.1 name them. The deploy workflow and `autoDeployTrigger` (D16) are **not** covered.
 
 ## 1. Purpose, classification and scope
 
@@ -189,7 +189,7 @@ Rules:
 
 - `code` is a stable upper-snake-case string. Clients branch only on `code`. `message` is a fixed, safe English string per code, never built from input, exception text or SQL.
 - `details` exists only for `VALIDATION_FAILED`. It lists `{ path, code }` pairs. It never echoes the submitted value (so a rejected password is never reflected).
-- **No request id** in this module. One container, one log stream, logs carry method, path and error class. Adding `X-Request-Id` plus a body field is a cheap later change; it is not justified by anything in Module 3 (D1 asks the owner).
+- **Request id (approved, 15.1 D1): header only.** Each request gets a server-generated UUID, returned as `X-Request-Id` and written in the server log line; a client-supplied id is ignored. It is never in a response body, so the byte-identical login and `429` bodies (B2, C4) are unaffected.
 - Internal logging stays as in `error-handler.ts:36-39`: method, path (no query), error class. Never message, headers, cookies, body, hash or token.
 - A single `ApiError` class (code, status, optional details) and one `sendError` path produce every error body: thrown errors, the 404 fallback, the Origin guard, the rate-limit handler, and Zod failures.
 - **Strict classification (replaces the current "trust any 4xx status" behavior, `error-handler.ts:10-20`).** The error handler recognizes exactly three families and turns everything else into the safe `500 INTERNAL_ERROR`:
@@ -931,7 +931,36 @@ Ranked by impact if wrong.
 
 ## 15. Decision register
 
-Statuses: **Recommendation** (agent proposal, not approved), **Open** (no recommendation made because it is product intent), **Locked** (an existing owner decision recorded elsewhere, cited in the row; not reopened by this plan), **Approved** (none yet). Only the owner's own decision moves a row to Approved.
+Statuses: **Recommendation** (agent proposal, not approved), **Open** (no recommendation made because it is product intent), **Locked** (an existing owner decision recorded elsewhere, cited in the row; not reopened by this plan), **Approved** (the owner's own decision, recorded in 15.1). Only the owner's own decision moves a row to Approved.
+
+### 15.1 Owner approvals (recorded 2026-12-21, given in chat by the owner)
+
+The owner approved the decisions below and authorized implementation of Module 3 slices 1 to 4 against them. The owner explicitly waived naming a commit hash in the approval. Where this list differs from the recommendation text in a row below, **this list wins**. The authorization covers the file changes the plan names for those slices under these decisions (including `@angular/router` and the client test devDependencies, the `Test client` step in `.github/workflows/ci.yml`, the additive `server/src/password.ts` export, and slice 4's `Dockerfile`, `docker-compose.yml`, `render.yaml` and `env.ts` edits for static serving and the D10 origin). It does **not** cover D16 (production migration delivery, the deploy workflow, `autoDeployTrigger`) or the D20 benchmark threshold, which stay Milestone 4 decisions.
+
+| ID | Approved choice |
+| --- | --- |
+| D1 | Option B nested envelope `{ error: { code, message, details? } }`. `415 UNSUPPORTED_MEDIA_TYPE` for an unsupported charset or `Content-Encoding`. **Request id: yes, header only.** The server generates a UUID per request, sends it as `X-Request-Id` on API responses, and includes it in server log lines; any client-supplied id is ignored. It is **not** in any response body, so the B2 and C4 byte-identical-body assertions hold |
+| D2 | No minimum at login, maximum 128 code points |
+| D3 | Accept valid legacy hashes, no rehash now; login never gates on `isLockedFormatHash` |
+| D4 | (a) dummy verify after a throwing verify, best effort. (b) At login, delete the session the browser already holds, as cleanup of the replaced row (the new token issued at login is what prevents fixation) |
+| D5 | Register fields: name, email, password |
+| D6 | **A short curated list written for Formline**, committed in the repository: realistic passwords of 15 or more characters (repeated common words, number and keyboard runs, password-style phrases, Formline and demo variants). Exact match of the whole password after NFC normalization (D21), case-insensitive. A public most-common list is not used: the SecLists `10k-most-common.txt` list was fetched and has no entry of 15 or more characters, so it would never match under the 15-character minimum |
+| D7 | Reserve `demo@formline.app` at register (`409`), tied to the canonical demo account only |
+| D8 | Logout without a valid session: `204`, clear the cookie |
+| D9 | `Max-Age` 7 days, set at login **and register** (both create a session), never refreshed |
+| D10 | Reuse `CLIENT_ORIGIN`, required in production (fail-fast), with the Compose and Render values in slice 4 |
+| D11 | Angular dev proxy |
+| D12 | Accept and document the HTTP Compose limitation; no switch that drops `Secure` |
+| D13 | Same-site scripts, inline styles allowed, verified against the built output |
+| D14 | `@angular/router` yes, `@angular/forms` no |
+| D15 | Add the client test runner, and the `Test client` CI step |
+| D17 | No `Session(userId)` index now |
+| D18 | `Cache-Control: no-store` on `/api`. No CI image smoke step |
+| D19 | One PR for the module |
+| D20 | The plan's counting rule (9.2): per-IP counts `400`, `401`, `413`, `415`, `429` (a pair-generated `429` included); per-pair counts `401` only; `5xx` counts for neither login limiter; register counts every attempt. Follow the spec for load and benchmark in Milestone 4 |
+| D21 | Option 2: additive normalization export from `password.ts`, nothing broader |
+| D22 | Option (b): `requireAuth` never clears the cookie on a `401`; logout always clears it |
+| S12 | Kept as written (13.2) |
 
 **Which decisions gate what.** Module 3 implementation (slices 1 to 4) needs D1 to D15, D17 to D19, D21, D22 and **the D20 counting rule** decided. **D16 (migration delivery) and the D20 benchmark threshold are Milestone 4 deployment gates, not Module 3 implementation gates** (11.1, 9.2). D4(c) is Locked.
 
