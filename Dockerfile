@@ -1,5 +1,15 @@
 # syntax=docker/dockerfile:1
 
+FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS client-build
+
+WORKDIR /client
+
+COPY client/package.json client/package-lock.json ./
+RUN npm ci
+
+COPY client/ ./
+RUN npm run build
+
 FROM node:26.15.1-bookworm-slim@sha256:91800df00693b328158b9ed5ed77eb28d63afdba500fed37789eed57dc17e214 AS build
 
 WORKDIR /app
@@ -25,6 +35,8 @@ ENV PORT=3000
 COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/dist ./dist
+# The built Angular app; the server serves it from ./client (see server/src/index.ts).
+COPY --from=client-build /client/dist/formline/browser ./client
 # The Prisma CLI is present in this image only because `prisma` is an optional peer of
 # `@prisma/client`, so `npm prune --omit=dev` keeps it. That is accidental, not a deliberate
 # migration path. Observed in this image: `prisma migrate status` fails because OpenSSL is not
