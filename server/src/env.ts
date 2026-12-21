@@ -11,11 +11,18 @@ const envSchema = z
     DATABASE_URL: z.string().min(1),
     NODE_ENV: z.enum(["development", "test", "production"]).default("development"),
     PORT: z.coerce.number().int().min(1).max(65535).default(3000),
-    CLIENT_ORIGIN: z.string().url().default("http://localhost:4200"),
+    CLIENT_ORIGIN: z.string().url().optional(),
     TRUST_PROXY_HOPS: z.string().optional(),
+  })
+  .superRefine((value, ctx) => {
+    // D10: the origin guard compares against CLIENT_ORIGIN, so production never guesses it.
+    if (value.NODE_ENV === "production" && value.CLIENT_ORIGIN === undefined) {
+      ctx.addIssue({ code: "custom", path: ["CLIENT_ORIGIN"], message: "CLIENT_ORIGIN is required in production" });
+    }
   })
   .transform((value) => ({
     ...value,
+    CLIENT_ORIGIN: value.CLIENT_ORIGIN ?? "http://localhost:4200",
     // SPEC §9: production default is 1 hop, local default is false.
     TRUST_PROXY_HOPS: value.TRUST_PROXY_HOPS ?? (value.NODE_ENV === "production" ? "1" : "false"),
   }));

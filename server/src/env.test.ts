@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import { readEnv, trustProxySetting } from "./env.js";
 
 const DATABASE_URL = "postgresql://unused:unused@localhost:5432/unused";
+const CLIENT_ORIGIN = "http://localhost:3000";
 
 describe("readEnv", () => {
   it("applies local defaults", () => {
@@ -13,15 +14,21 @@ describe("readEnv", () => {
   });
 
   it("defaults TRUST_PROXY_HOPS to 1 in production only", () => {
-    expect(readEnv({ DATABASE_URL, NODE_ENV: "production" }).TRUST_PROXY_HOPS).toBe("1");
+    expect(readEnv({ DATABASE_URL, NODE_ENV: "production", CLIENT_ORIGIN }).TRUST_PROXY_HOPS).toBe("1");
     expect(readEnv({ DATABASE_URL, NODE_ENV: "test" }).TRUST_PROXY_HOPS).toBe("false");
   });
 
   it("lets an explicit TRUST_PROXY_HOPS win in every environment", () => {
-    expect(readEnv({ DATABASE_URL, NODE_ENV: "production", TRUST_PROXY_HOPS: "false" }).TRUST_PROXY_HOPS).toBe(
-      "false",
-    );
+    expect(
+      readEnv({ DATABASE_URL, NODE_ENV: "production", CLIENT_ORIGIN, TRUST_PROXY_HOPS: "false" }).TRUST_PROXY_HOPS,
+    ).toBe("false");
     expect(readEnv({ DATABASE_URL, NODE_ENV: "development", TRUST_PROXY_HOPS: "2" }).TRUST_PROXY_HOPS).toBe("2");
+  });
+
+  it("requires an explicit CLIENT_ORIGIN in production only", () => {
+    expect(() => readEnv({ DATABASE_URL, NODE_ENV: "production" })).toThrow("CLIENT_ORIGIN is required in production");
+    expect(readEnv({ DATABASE_URL, NODE_ENV: "production", CLIENT_ORIGIN }).CLIENT_ORIGIN).toBe(CLIENT_ORIGIN);
+    expect(readEnv({ DATABASE_URL, NODE_ENV: "test" }).CLIENT_ORIGIN).toBe("http://localhost:4200");
   });
 
   it("coerces PORT and rejects bad values", () => {
