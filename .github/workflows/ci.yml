@@ -92,6 +92,40 @@ jobs:
         working-directory: client
         run: npm run lint
 
+      # The database is freshly migrated and empty here, so the first-ever seed can be observed.
+      # The report guard makes a skipped, mistyped or dropped test fail the step: without it, an
+      # unset FORMLINE_FRESH_DB_TEST would make Vitest report the file as skipped and exit 0.
+      - name: Seed test on a fresh database
+        working-directory: server
+        env:
+          FORMLINE_FRESH_DB_TEST: "1"
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/fresh-db-report.json"
+          npx vitest run src/seed/seed-fresh-db.test.ts --reporter=json --outputFile="$report"
+          node -e '
+            const report = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            const keys = ["numTotalTests", "numPassedTests", "numFailedTests", "numPendingTests", "numTodoTests"];
+            const counts = Object.fromEntries(keys.map((key) => [key, report[key]]));
+            console.log(JSON.stringify({ success: report.success, ...counts }));
+            const problems = [];
+            for (const key of keys) {
+              if (!Number.isInteger(counts[key]) || counts[key] < 0) problems.push(key + " is missing or not a non-negative integer");
+            }
+            if (problems.length === 0) {
+              if (report.success !== true) problems.push("success is not true");
+              if (counts.numPassedTests < 1) problems.push("no test passed");
+              for (const key of ["numFailedTests", "numPendingTests", "numTodoTests"]) {
+                if (counts[key] !== 0) problems.push(key + " is " + counts[key]);
+              }
+              if (counts.numTotalTests !== counts.numPassedTests) problems.push("numTotalTests does not equal numPassedTests");
+            }
+            if (problems.length > 0) {
+              console.error("Fresh-database seed test did not run to a clean pass: " + problems.join("; "));
+              process.exit(1);
+            }
+          ' "$report"
+
       - name: Test server
         working-directory: server
         run: npm test
