@@ -1,6 +1,6 @@
 # Milestone 1, Module 3 plan: Authentication and Authenticated Application Shell
 
-Status: **PLAN ONLY (revision 7).** No `src/` code, test, schema, migration, workflow, Dockerfile, dependency, `SPEC.md` or `M1-verification.md` change is authorized by this document. Implementation needs a separate owner approval that names this revision and its commit hash, and that names every workflow or Dockerfile change it covers.
+Status: **PLAN ONLY (revision 8).** No `src/` code, test, schema, migration, workflow, Dockerfile, dependency, `SPEC.md` or `M1-verification.md` change is authorized by this document. Implementation needs a separate owner approval that names this revision and its commit hash, and that names every workflow or Dockerfile change it covers.
 
 Facts in this plan cite a repository file and line, installed library source, or a documentation URL. What is not verified is listed in the first table of section 2.7 (the second table there lists what was verified from documentation and installed source). Recommendations are not decisions: the decision register (section 15) has no approved row until the owner approves it.
 
