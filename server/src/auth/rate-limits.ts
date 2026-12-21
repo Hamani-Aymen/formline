@@ -1,4 +1,4 @@
-import type { RequestHandler, Response } from "express";
+import type { Request, RequestHandler } from "express";
 import { ipKeyGenerator, rateLimit } from "express-rate-limit";
 import { ApiError } from "../api-error.js";
 
@@ -16,8 +16,25 @@ export interface RateLimitOptions {
 // back out through this limiter and is counted here too.
 const IP_COUNTED_STATUSES: ReadonlySet<number> = new Set([400, 401, 413, 415, 429]);
 
-function rateLimited(windowMs: number): ApiError {
-  return new ApiError(429, "RATE_LIMITED", { headers: { "Retry-After": String(Math.ceil(windowMs / 1000)) } });
+// The limiter library already sets an accurate `Retry-After` (the seconds left in the current
+// window) before calling the handler, so the error carries no header of its own.
+function rateLimited(): ApiError {
+  return new ApiError(429, "RATE_LIMITED");
+}
+
+/** A request without a client address cannot be attributed to a bucket, so it is an error (500). */
+export class MissingClientAddressError extends Error {
+  constructor() {
+    super("request has no client address");
+    this.name = "MissingClientAddressError";
+  }
+}
+
+export function clientKey(req: Pick<Request, "ip">): string {
+  if (req.ip === undefined) {
+    throw new MissingClientAddressError();
+  }
+  return ipKeyGenerator(req.ip);
 }
 
 export interface AuthRateLimiters {
@@ -28,7 +45,7 @@ export interface AuthRateLimiters {
 
 export function createAuthRateLimiters(
   options: RateLimitOptions,
-  pairKey: (res: Response) => string,
+  pairEmail: (req: Request) => string,
 ): AuthRateLimiters {
   const loginIp = rateLimit({
     windowMs: LOGIN_WINDOW_MS,
@@ -37,8 +54,9 @@ export function createAuthRateLimiters(
     legacyHeaders: false,
     skipSuccessfulRequests: true,
     requestWasSuccessful: (_req, res) => !IP_COUNTED_STATUSES.has(res.statusCode),
+    keyGenerator: (req) => clientKey(req),
     handler: (_req, _res, next) => {
-      next(rateLimited(LOGIN_WINDOW_MS));
+      next(rateLimited());
     },
   });
 
@@ -49,9 +67,9 @@ export function createAuthRateLimiters(
     legacyHeaders: false,
     skipSuccessfulRequests: true,
     requestWasSuccessful: (_req, res) => res.statusCode !== 401,
-    keyGenerator: (req, res) => `${ipKeyGenerator(req.ip ?? "")}|${pairKey(res)}`,
+    keyGenerator: (req) => `${clientKey(req)}|${pairEmail(req)}`,
     handler: (_req, _res, next) => {
-      next(rateLimited(LOGIN_WINDOW_MS));
+      next(rateLimited());
     },
   });
 
@@ -60,8 +78,9 @@ export function createAuthRateLimiters(
     limit: options.registerLimit ?? 5,
     standardHeaders: "draft-7",
     legacyHeaders: false,
+    keyGenerator: (req) => clientKey(req),
     handler: (_req, _res, next) => {
-      next(rateLimited(REGISTER_WINDOW_MS));
+      next(rateLimited());
     },
   });
 

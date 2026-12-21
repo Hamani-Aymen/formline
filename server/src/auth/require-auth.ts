@@ -2,22 +2,11 @@ import type { NextFunction, Request, RequestHandler, Response } from "express";
 import { ApiError } from "../api-error.js";
 import type { Env } from "../env.js";
 import { readSessionCookie } from "./cookies.js";
-import { hashSessionToken, resolveSession, type SessionStore, type SessionUser } from "./session.js";
-
-export interface AuthContext {
-  sessionId: string;
-  user: SessionUser;
-}
-
-export function getAuth(res: Response): AuthContext {
-  const value: unknown = res.locals["auth"];
-  if (typeof value !== "object" || value === null) {
-    throw new Error("requireAuth did not run");
-  }
-  return value as AuthContext;
-}
+import { setAuth } from "./request-context.js";
+import { hashSessionToken, resolveSession, type SessionStore } from "./session.js";
 
 // Express 5 forwards a rejected promise from an async handler to the error handler.
+// The middleware never clears the cookie on a 401 (D22 option b): only logout does.
 export function requireAuth(env: Env, store: SessionStore, now: () => Date): RequestHandler {
   return async (req: Request, res: Response, next: NextFunction): Promise<void> => {
     const token = readSessionCookie(req, env);
@@ -28,7 +17,7 @@ export function requireAuth(env: Env, store: SessionStore, now: () => Date): Req
     if (resolved === null) {
       throw new ApiError(401, "UNAUTHENTICATED");
     }
-    res.locals["auth"] = resolved;
+    setAuth(res, resolved);
     next();
   };
 }

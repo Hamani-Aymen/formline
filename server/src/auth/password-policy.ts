@@ -1,4 +1,3 @@
-import { ApiError } from "../api-error.js";
 import { normalizePassword } from "../password.js";
 import { isCommonPassword } from "./password-blocklist.js";
 
@@ -22,10 +21,6 @@ export function checkPasswordPolicy(plain: string): PasswordPolicyCode | null {
     return "PASSWORD_COMMON";
   }
   return null;
-}
-
-export function passwordPolicyError(code: PasswordPolicyCode): ApiError {
-  return ApiError.validation([{ path: "password", code }]);
 }
 
 // Login enforces only the maximum (D2): no minimum, so a later policy change locks nobody out.

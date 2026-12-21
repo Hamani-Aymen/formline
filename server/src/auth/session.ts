@@ -1,5 +1,4 @@
 import { createHash, randomBytes } from "node:crypto";
-import type { PrismaClient } from "../../generated/prisma/client.js";
 
 export const SESSION_ABSOLUTE_MS = 7 * 24 * 60 * 60 * 1000;
 export const SESSION_IDLE_MS = 24 * 60 * 60 * 1000;
@@ -44,46 +43,6 @@ export function hashSessionToken(token: string): string {
 
 export function newSessionTimes(now: Date): { lastSeenAt: Date; expiresAt: Date } {
   return { lastSeenAt: now, expiresAt: new Date(now.getTime() + SESSION_ABSOLUTE_MS) };
-}
-
-export function createPrismaSessionStore(prisma: PrismaClient): SessionStore {
-  return {
-    async findByTokenHash(tokenHash) {
-      const row = await prisma.session.findUnique({
-        where: { tokenHash },
-        select: {
-          id: true,
-          lastSeenAt: true,
-          expiresAt: true,
-          user: { select: { id: true, email: true, name: true } },
-        },
-      });
-      return row;
-    },
-    async findStateById(id) {
-      return prisma.session.findUnique({ where: { id }, select: { lastSeenAt: true, expiresAt: true } });
-    },
-    async deleteIfExpired(id, now) {
-      const result = await prisma.session.deleteMany({
-        where: {
-          id,
-          OR: [{ expiresAt: { lte: now } }, { lastSeenAt: { lte: new Date(now.getTime() - SESSION_IDLE_MS) } }],
-        },
-      });
-      return result.count;
-    },
-    async renew(id, now) {
-      const result = await prisma.session.updateMany({
-        where: {
-          id,
-          lastSeenAt: { lt: new Date(now.getTime() - SESSION_TOUCH_MS), gt: new Date(now.getTime() - SESSION_IDLE_MS) },
-          expiresAt: { gt: now },
-        },
-        data: { lastSeenAt: now },
-      });
-      return result.count;
-    },
-  };
 }
 
 export function isExpiredAt(state: SessionState, now: Date): boolean {

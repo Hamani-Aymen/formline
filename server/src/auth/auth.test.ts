@@ -6,6 +6,7 @@ import { createApp, type AppOptions } from "../app.js";
 import { createPrismaClient } from "../db.js";
 import { hashPassword } from "../password.js";
 import { readTestEnv } from "../testing/test-database.js";
+import { FIELD_ISSUE_CODES } from "./schemas.js";
 import { hashSessionToken } from "./session.js";
 
 const env = readTestEnv();
@@ -16,7 +17,7 @@ const COOKIE = "formline_session";
 
 let dummyHash = "";
 
-function makeApp(options: AppOptions = {}): Express {
+function makeApp(options: Partial<AppOptions> = {}): Express {
   return createApp(prisma, env, { dummyHash, ...options });
 }
 
@@ -123,11 +124,12 @@ describe("POST /api/auth/register", () => {
     expect(response.body.error.code).toBe("EMAIL_ALREADY_REGISTERED");
   });
 
+  // The label is printed in the test title; the password itself never is.
   it.each([
-    ["a1b2c3d4e5f6g7", "PASSWORD_TOO_SHORT"],
-    ["q".repeat(129), "PASSWORD_TOO_LONG"],
-    ["FormlineDemo2026!", "PASSWORD_COMMON"],
-  ])("rejects password %#: %s", async (password, code) => {
+    ["too short", "a1b2c3d4e5f6g7", "PASSWORD_TOO_SHORT"],
+    ["too long", "q".repeat(129), "PASSWORD_TOO_LONG"],
+    ["on the blocklist", "FormlineDemo2026!", "PASSWORD_COMMON"],
+  ])("rejects a password that is %s", async (_label, password, code) => {
     const email = uniqueEmail();
     const response = await register(makeApp(), email, password);
     expect(response.status).toBe(400);
@@ -141,8 +143,12 @@ describe("POST /api/auth/register", () => {
     const response = await post(makeApp(), "/api/auth/register").send({ name: "", email: "not-an-email", password: PASSWORD });
     expect(response.status).toBe(400);
     expect(response.body.error.code).toBe("VALIDATION_FAILED");
-    const paths = (response.body.error.details.fields as { path: string }[]).map((f) => f.path).sort();
-    expect(paths).toEqual(["email", "name"]);
+    const fields = response.body.error.details.fields as { path: string; code: string }[];
+    expect(fields.map((f) => f.path).sort()).toEqual(["email", "name"]);
+    // Codes are Formline's own, never Zod's internal issue names.
+    for (const field of fields) {
+      expect(FIELD_ISSUE_CODES).toContain(field.code);
+    }
     expect(JSON.stringify(response.body)).not.toContain("not-an-email");
   });
 });
@@ -169,7 +175,7 @@ describe("POST /api/auth/login", () => {
     expect(await prisma.session.count({ where: { user: { email } } })).toBe(1);
   });
 
-  it("answers wrong password and unknown email with byte-identical 401s", async () => {
+  it("answers wrong password and unknown email with identical 401 bodies and headers", async () => {
     const user = await createUser();
     const app = makeApp();
     const wrong = await post(app, "/api/auth/login").send({ email: user.email, password: "wrong password value 1" });
@@ -336,7 +342,7 @@ describe("rate limits", () => {
     expect(other.status).toBe(401);
   });
 
-  it("does not count validation-free 5xx or successes against the IP limiter", async () => {
+  it("does not count successful logins against the IP limiter", async () => {
     const user = await createUser();
     const app = makeApp({ rateLimits: { loginIpLimit: 2, loginPairLimit: 50 } });
     for (let i = 0; i < 4; i += 1) {
