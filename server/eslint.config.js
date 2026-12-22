@@ -49,9 +49,9 @@ export default tseslint.config(
           paths: [
             ...AUTH_PATHS,
             { name: "express", message: "Services and rules know nothing about HTTP." },
-            { name: "../api-error.js", message: "Services return results; the route layer builds the ApiError." },
           ],
-          patterns: [{ group: PERSISTENCE_PATTERNS, message: "Services use repository interfaces, not Prisma." }],
+          patterns: [
+            { group: ["**/api-error.js"], message: "Services return results; the route layer builds the ApiError." },{ group: PERSISTENCE_PATTERNS, message: "Services use repository interfaces, not Prisma." }],
         },
       ],
     },
@@ -94,9 +94,9 @@ export default tseslint.config(
         {
           paths: [
             { name: "express", message: "Services know nothing about HTTP." },
-            { name: "../api-error.js", message: "Services return results; the route layer builds the ApiError." },
           ],
           patterns: [
+            { group: ["**/api-error.js"], message: "Services return results; the route layer builds the ApiError." },
             { group: PERSISTENCE_PATTERNS, message: "Services use repository interfaces, not Prisma." },
             { group: ["**/*.repository.js"], allowTypeImports: true, message: "Services depend on a repository's interface only (type import)." },
           ],
@@ -109,6 +109,7 @@ export default tseslint.config(
       "src/field-types.ts",
       "src/field-snapshot.ts",
       "src/limits.ts",
+      "src/text.ts",
       "src/forms/slug.ts",
       "src/forms/publish-checks.ts",
       "src/forms/schemas.ts",
@@ -125,9 +126,9 @@ export default tseslint.config(
         {
           paths: [
             { name: "express", message: "Pure modules know nothing about HTTP." },
-            { name: "../api-error.js", message: "Pure modules return values; the route layer builds the ApiError." },
           ],
           patterns: [
+            { group: ["**/api-error.js"], message: "Pure modules return values; the route layer builds the ApiError." },
             { group: PERSISTENCE_PATTERNS, message: "Pure modules know nothing about persistence." },
             { group: ["**/*.repository.js"], message: "Pure modules know nothing about repositories." },
           ],
