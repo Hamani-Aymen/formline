@@ -92,10 +92,10 @@ Field and submission integrity:
 - Respondent submissions are immutable. Form edits, reorders, and field deletes do not change stored answers or snapshots.
 - Seed restoration may update only the ten canonical sample submissions identified by `seedKey`.
 - Responses and CSV export read `fieldsSnapshot`.
-- CSV column identity is `(fieldId, snapshot label)`.
+- CSV column identity is `(fieldId, snapshot label, type)`. A field whose type changed has a column for each type, so an older answer is never shown under a different type.
 - CSV headers use the snapshot label. If two columns would share a display label, later columns append ` (2)`, ` (3)`, and so on, in column order.
-- Header order is current fields in current `order`, then `(fieldId, snapshot label)` pairs that appear only in older snapshots.
-- Historical-only columns are ordered by the earliest submission where that pair appears: `submittedAt` ascending, then submission `id` ascending, then that snapshot's field `order`.
+- Header order is current fields in current `order`, then `(fieldId, snapshot label, type)` triples that appear only in older snapshots.
+- Historical-only columns are ordered by the earliest submission where that triple appears: `submittedAt` ascending, then submission `id` ascending, then that snapshot's field `order`.
 
 The full schema is created in Milestone 1 because the Milestone 1 seed creates users, forms, fields, and submissions. Login creates sessions.
 
@@ -152,6 +152,7 @@ Public form filling is out of scope for Milestone 1. The finished Milestone 1 ap
   - Add blocks via `+ Add block` button or `/` slash-command menu (all 9 field types).
   - Per-block controls: inline label, placeholder, options editor (for choice/checkbox/dropdown), Required toggle, up/down or drag-and-drop reorder, duplicate, delete.
   - Editable Thank You message at the bottom.
+  - If the session ends while autosaving (`401`), the builder keeps the edits on screen, stops sending, does not redirect to sign-in, and says the session ended. Try again first checks the session and that it is the same account, then saves; if another account is signed in, nothing is saved and the edits stay. Leaving the page asks for confirmation, and a check still in flight when the page is left saves nothing.
   - Top bar: Save status indicator, **Preview** modal/mode, **Publish / Unpublish** toggle, and **Copy public link** button once published. Canonical forms (`isCanonical`) have no Unpublish or Delete control.
 - API tests for full Forms CRUD and ownership isolation. A missing form and User A's form both return `404` to User B. Those two responses must be indistinguishable.
 
@@ -160,13 +161,16 @@ Public form filling is out of scope for Milestone 1. The finished Milestone 1 ap
 - Public API (no auth required, rate-limited):
   - `GET /api/public/forms/:slug` (joins `FormSlug` to `Form` through `Form.formSlugId`, returns the published form + ordered fields; `404` if draft, missing, retired, or reserved-unlinked)
   - `POST /api/public/forms/:slug/submissions` (locks the form row, loads one published field definition, validates required fields and types against that definition, stores answers and `fieldsSnapshot` from the same definition)
+    - A `NUMBER` answer must be a finite JSON number; a whole number must also be a safe integer (at most 9007199254740991 in absolute value), so the stored value is the one the respondent typed. The client applies the same rule.
 - Responses API (authenticated and owner-scoped):
   - `GET /api/forms/:id/submissions` (paginated/ordered list)
-  - `GET /api/forms/:id/submissions/export.csv` (RFC-4180 CSV download; column identity is `(fieldId, snapshot label)`; historical columns follow earliest `submittedAt`, then submission `id`, then snapshot `order`; duplicate display labels get ` (2)`, ` (3)`, …)
+  - `GET /api/forms/:id/submissions/export.csv` (RFC-4180 CSV download; column identity is `(fieldId, snapshot label, type)`; historical columns follow earliest `submittedAt`, then submission `id`, then snapshot `order`; duplicate display labels get ` (2)`, ` (3)`, …)
+    - CSV contract: comma delimiter, UTF-8 with a leading BOM, CRLF line ends, ISO 8601 UTC dates. A field that holds a comma, a quote, a semicolon, CR or LF is quoted. A text value (and a header) gets a leading `'` when its first character is a tab, CR or LF, or when its first character after any leading BOM, white space and control characters is `=`, `+`, `-` or `@`; numbers stay numbers. Checkbox answers are joined with `, `. Excel, Google Sheets and LibreOffice read it when imported as UTF-8 with a comma delimiter.
+    - Size cap: the file may be at most 25 MiB of UTF-8 output, counted as it is built from database batches bounded by stored bytes (about 4 MiB of stored JSON per batch, at most 500 rows), and reading stops once the cap is passed. A larger export is refused with `413` and error code `EXPORT_TOO_LARGE` before any byte of the file is sent. The whole read uses one database snapshot.
 - Frontend:
   - **Public Form Page (`/f/:slug`):** Clean, centered, mobile-responsive form with inline validation errors, loading state on submit, custom Thank You screen, and subtle "Built with Formline" footer.
-  - **Dashboard (`/dashboard`):** Form cards/list showing title, Draft/Published badge, response count, last updated, "+ New Form" button, quick Edit / Responses / Copy Link / Duplicate / Delete actions. Canonical forms (`isCanonical`) have no Delete or Unpublish action.
-  - **Responses Page (`/forms/:id/responses`):** Summary stats (total responses, last submitted), clean responses table, empty state with Copy Link CTA, and **Export CSV** button.
+  - **Dashboard (`/dashboard`):** Form cards/list showing title, Draft/Published badge, response count, last updated, "+ New Form" button, quick Edit / Responses / Copy Link / Duplicate / Delete actions. Copy Link stays available on a draft; after copying a draft's link the card shows "This form is a draft. Its public link will work after you publish it." Canonical forms (`isCanonical`) have no Delete or Unpublish action.
+  - **Responses Page (`/forms/:id/responses`):** Summary stats (total responses, last submitted), clean responses table, empty state with Copy Link CTA (with the same draft note after copying a draft's link), and **Export CSV** button. When the export is refused as too large, the page says "This form has too many responses to export as one file."
 - API tests for public submission validation (missing required, invalid email, draft rejection), CSV export, ownership checks, and historical submissions remaining readable from `fieldsSnapshot` after field edits or deletes. Owner-scoped submission and CSV requests return `404` for a missing form and for another user's form. Those two responses must be indistinguishable.
 
 ### Milestone 4 — Polish, docs and production deploy

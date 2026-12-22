@@ -77,4 +77,4 @@ This repository is public.
 
 ## Current authorization
 
-Work lands through feature branches and pull requests into `develop`, then `main`. Milestone 1 module 1 is owner-authorized. Modules 2 and 3 each need separate owner approval.
+Work lands through feature branches and pull requests into `develop`, then `main`. Milestone 1 is complete. Milestones 2 and 3 are planned in `docs/ai/M2-M3-plan.md`; each slice (A to D) needs separate owner approval before implementation.
