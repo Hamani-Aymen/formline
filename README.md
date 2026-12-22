@@ -67,7 +67,15 @@ Server tests run against a disposable database named `formline_test` (see `TEST_
 ```powershell
 docker compose exec -T db psql -U formline -d formline -c "CREATE DATABASE formline_test"
 cd server
-$env:DATABASE_URL = "postgresql://formline:formline@localhost:5432/formline_test"; npx prisma migrate deploy; Remove-Item Env:DATABASE_URL
+$env:DATABASE_URL = "postgresql://formline:formline@localhost:5432/formline_test"
+$migrationExit = 1
+try {
+  npx prisma migrate deploy
+  $migrationExit = $LASTEXITCODE
+} finally {
+  Remove-Item Env:DATABASE_URL -ErrorAction SilentlyContinue
+}
+if ($migrationExit -ne 0) { throw "Test database migration failed (exit code $migrationExit). Do not run the tests." }
 ```
 
 Server, from `server/` (`typecheck`, `build` and `test` run `prisma generate` themselves):
