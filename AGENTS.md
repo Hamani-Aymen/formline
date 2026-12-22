@@ -12,6 +12,7 @@ Always-on process rules live in [`.cursor/rules/`](.cursor/rules/):
 - [`llm-review-evidence.mdc`](.cursor/rules/llm-review-evidence.mdc)
 - [`task-scoped-agent-exploration.mdc`](.cursor/rules/task-scoped-agent-exploration.mdc)
 - [`adr-immutability.mdc`](.cursor/rules/adr-immutability.mdc)
+- [`branch-workflow.mdc`](.cursor/rules/branch-workflow.mdc)
 
 ## Authority
 
@@ -40,12 +41,15 @@ Chat, memory, and other models are input. Code, tests, and locked docs decide.
 
 - TypeScript `strict: true` and `noUncheckedIndexedAccess: true`. No `any`. No suppressed errors.
 - Validate every API payload with Zod.
-- Enforce user ownership on every protected form and response route. Non-owners get `403` or `404`.
+- Enforce user ownership on every protected form and response route. A missing resource and another user's resource both return `404`. Those two cases must be indistinguishable to the caller. Other authorization failures on an owned resource keep their explicitly defined status and error code.
+- Follow engineering best practices without overengineering. Before implementing a non-trivial feature, propose its module layout and dependency direction for owner review. Keep HTTP handling, application rules and persistence responsibilities separate where the feature has meaningful business logic or transactional behavior. Prefer the simplest structure that preserves those boundaries. Do not add generic abstractions, extra layers or infrastructure without a concrete requirement. Encode important architecture boundaries in automated checks.
 - Keep the UI minimal, fast, and Tally-inspired: white canvas, crisp typography, generous whitespace, subtle borders, zero clutter.
 - Work one milestone at a time.
 - Do not claim typecheck, build, or tests passed unless that run was actually seen.
 
 ## Git (read-only for agents)
+
+Work lands through feature branches and pull requests. `main` and `develop` are protected. See [`.cursor/rules/branch-workflow.mdc`](.cursor/rules/branch-workflow.mdc).
 
 Agents never run mutating git: `add`, `commit`, `push`, `merge`, `rebase`, `checkout -b`, `reset`, `restore`, `stash`, `clean`, `tag`, `pull`, force-push, or amend. Agents never open, approve, or merge pull requests.
 
@@ -69,9 +73,8 @@ This repository is public.
 - No secrets, tokens, or real `.env` values in git
 - `.env.example` contains placeholders only
 - Demo credentials in [SPEC.md](SPEC.md) are public sandbox credentials
-- Session logs, when added, must be sanitized and owner-reviewed before commit
-- Keep product docs free of job-application language
+- Keep product-facing documentation focused on the product's purpose, scope, and behavior
 
 ## Current authorization
 
-The docs correction pass is written. Milestone 1 implementation stays blocked until the owner separately approves it.
+Work lands through feature branches and pull requests into `develop`, then `main`. Milestone 1 module 1 is owner-authorized. Modules 2 and 3 each need separate owner approval.

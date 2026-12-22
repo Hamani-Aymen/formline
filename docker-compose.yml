@@ -1,0 +1,45 @@
+# Fixed project name so the network is always `formline_default`, whatever the clone directory is called.
+name: formline
+
+# Production-like local stack: the app runs as NODE_ENV=production (same-origin, no CORS).
+# Open the app at http://localhost:3000. The origin guard compares against CLIENT_ORIGIN exactly,
+# so http://127.0.0.1:3000 is answered with 403 by design. Production sessions use a `Secure`
+# `__Host-` cookie, which a browser only stores over HTTPS or on http://localhost. Whether a given
+# browser accepts it on http://localhost is not yet verified; confirm in the browser walkthrough.
+# Browser development against the Angular dev server uses `npm run dev` on the host with `.env`.
+services:
+  db:
+    image: postgres:16
+    environment:
+      POSTGRES_USER: formline
+      POSTGRES_PASSWORD: formline
+      POSTGRES_DB: formline
+    ports:
+      - "127.0.0.1:5432:5432"
+    volumes:
+      - formline_pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U formline -d formline"]
+      interval: 5s
+      timeout: 5s
+      retries: 10
+
+  app:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    environment:
+      DATABASE_URL: postgresql://formline:formline@db:5432/formline
+      NODE_ENV: production
+      PORT: "3000"
+      # The browser reaches the app at this origin; the origin guard compares against it.
+      CLIENT_ORIGIN: http://localhost:3000
+      TRUST_PROXY_HOPS: "false"
+    ports:
+      - "127.0.0.1:3000:3000"
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  formline_pgdata:

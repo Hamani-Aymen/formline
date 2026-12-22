@@ -10,12 +10,13 @@ Numbered ADRs live under `docs/adr/ADR-*.md` (not the template `ADR-000`).
 ## Policy (owner-locked)
 
 - **Commit ≠ freeze.** The owner often commits ADR drafts so reviewers can use a **clear git diff**. Agents and humans **may edit** numbered ADRs after those commits while the work is still on a feature branch / before the PR that lands them is done.
-- **PR = freeze.** Once an ADR is included in a **merged Pull Request** (or otherwise landed as the giveable decision set the owner designates), it is a **historical record**. Do **not** rewrite Decision / Context / Consequences / Status in place to “catch up” to later code.
+- **PR = freeze.** An ADR freezes when the first merged pull request that contains that ADR file lands. After that, it is a **historical record**. Do **not** rewrite Decision / Context / Consequences / Status in place to “catch up” to later code.
+- A commit or push to `main` without a merged pull request does **not** freeze an ADR.
 - After freeze, a changed decision needs a **new ADR** that supersedes (or partially supersedes) the old one. Leave the frozen ADR file untouched.
 
 Commits are a **review tool**, not the immutability boundary.
 
-**What is frozen:** check `git ls-tree -r main --name-only -- docs/adr` (empty = nothing frozen on main yet). ADRs on a feature branch are editable until their landing PR merges.
+**What is frozen:** an ADR is frozen only after the first merged pull request that contains that ADR file. Presence on `main` after a direct push is not freeze. Until that landing PR merges, numbered ADRs stay editable, including ADR-001.
 
 ## Forbidden (always)
 

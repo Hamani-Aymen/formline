@@ -1,0 +1,154 @@
+name: CI
+
+on:
+  pull_request:
+  push:
+    branches:
+      - develop
+      - main
+
+permissions:
+  contents: read
+  pull-requests: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: formline
+          POSTGRES_PASSWORD: formline
+          POSTGRES_DB: formline_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U formline -d formline_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      # One freshly created disposable database per CI run. Tests only accept a database named formline_test.
+      DATABASE_URL: postgresql://formline:formline@localhost:5432/formline_test
+      TEST_DATABASE_URL: postgresql://formline:formline@localhost:5432/formline_test
+      NODE_ENV: test
+      PORT: "3000"
+      CLIENT_ORIGIN: http://localhost:4200
+      TRUST_PROXY_HOPS: "false"
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+
+      - name: Gitleaks
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_ENABLE_COMMENTS: "false"
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: "26.15.1"
+          cache: npm
+          cache-dependency-path: |
+            server/package-lock.json
+            client/package-lock.json
+
+      - name: Install server
+        working-directory: server
+        run: npm ci
+
+      - name: Install client
+        working-directory: client
+        run: npm ci
+
+      - name: Generate Prisma client
+        working-directory: server
+        run: npx prisma generate
+
+      - name: Apply migrations
+        working-directory: server
+        run: npx prisma migrate deploy
+
+      - name: Typecheck server
+        working-directory: server
+        run: npm run typecheck
+
+      - name: Typecheck client
+        working-directory: client
+        run: npm run typecheck
+
+      - name: Lint server
+        working-directory: server
+        run: npm run lint
+
+      - name: Lint client
+        working-directory: client
+        run: npm run lint
+
+      # The database is freshly migrated and empty here, so the first-ever seed can be observed.
+      # The report guard makes a skipped, mistyped or dropped test fail the step: without it, an
+      # unset FORMLINE_FRESH_DB_TEST would make Vitest report the file as skipped and exit 0.
+      - name: Seed test on a fresh database
+        working-directory: server
+        env:
+          FORMLINE_FRESH_DB_TEST: "1"
+        run: |
+          set -euo pipefail
+          report="$RUNNER_TEMP/fresh-db-report.json"
+          npx vitest run src/seed/seed-fresh-db.test.ts --reporter=json --outputFile="$report"
+          node -e '
+            const report = JSON.parse(require("node:fs").readFileSync(process.argv[1], "utf8"));
+            const keys = ["numTotalTests", "numPassedTests", "numFailedTests", "numPendingTests", "numTodoTests"];
+            const counts = Object.fromEntries(keys.map((key) => [key, report[key]]));
+            console.log(JSON.stringify({ success: report.success, ...counts }));
+            const problems = [];
+            for (const key of keys) {
+              if (!Number.isInteger(counts[key]) || counts[key] < 0) problems.push(key + " is missing or not a non-negative integer");
+            }
+            if (problems.length === 0) {
+              if (report.success !== true) problems.push("success is not true");
+              if (counts.numPassedTests < 1) problems.push("no test passed");
+              for (const key of ["numFailedTests", "numPendingTests", "numTodoTests"]) {
+                if (counts[key] !== 0) problems.push(key + " is " + counts[key]);
+              }
+              if (counts.numTotalTests !== counts.numPassedTests) problems.push("numTotalTests does not equal numPassedTests");
+            }
+            if (problems.length > 0) {
+              console.error("Fresh-database seed test did not run to a clean pass: " + problems.join("; "));
+              process.exit(1);
+            }
+          ' "$report"
+
+      - name: Test server
+        working-directory: server
+        run: npm test
+
+      - name: Test client
+        working-directory: client
+        run: npm test
+
+      - name: Build server
+        working-directory: server
+        run: npm run build
+
+      - name: Build client
+        working-directory: client
+        run: npm run build
+
+      - name: Build Docker image
+        run: docker build -t formline-ci .
+
+      - name: Audit server
+        working-directory: server
+        run: npm audit
+
+      - name: Audit client
+        working-directory: client
+        run: npm audit
