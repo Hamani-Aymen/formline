@@ -1,5 +1,5 @@
 import { buildColumns, buildRow, type ResponseColumn, type ResponseRow } from "./columns.js";
-import { buildCsv } from "./csv.js";
+import { buildCsv, SUBMITTED_AT_HEADER } from "./csv.js";
 import type { ResponsesRepository } from "./responses.repository.js";
 
 // Responses use cases. Rules only: no HTTP types, no `ApiError`, no Prisma.
@@ -24,17 +24,17 @@ export interface ResponsesService {
 export function createResponsesService(repository: ResponsesRepository): ResponsesService {
   return {
     async list(userId, formId, page, pageSize) {
-      const overview = await repository.overview(userId, formId);
-      if (overview === null) {
+      const snapshot = await repository.page(userId, formId, (page - 1) * pageSize, pageSize);
+      if (snapshot === null) {
         return { kind: "not-found" };
       }
-      const columns = buildColumns(overview.currentFields, overview.snapshotColumns);
-      const stored = await repository.page(formId, (page - 1) * pageSize, pageSize);
+      const { overview, submissions } = snapshot;
+      const columns = buildColumns(overview.currentFields, overview.snapshotColumns, [SUBMITTED_AT_HEADER]);
       return {
         kind: "found",
         page: {
           columns: columns.map((column) => ({ header: column.header, type: column.type })),
-          rows: stored.map((submission) => buildRow(columns, submission)),
+          rows: submissions.map((submission) => buildRow(columns, submission)),
           total: overview.total,
           page,
           pageSize,
@@ -44,18 +44,18 @@ export function createResponsesService(repository: ResponsesRepository): Respons
     },
 
     async exportCsv(userId, formId) {
-      const overview = await repository.overview(userId, formId);
-      if (overview === null) {
+      const snapshot = await repository.all(userId, formId);
+      if (snapshot === null) {
         return { kind: "not-found" };
       }
-      const columns = buildColumns(overview.currentFields, overview.snapshotColumns);
-      const stored = await repository.all(formId);
+      const { overview, submissions } = snapshot;
+      const columns = buildColumns(overview.currentFields, overview.snapshotColumns, [SUBMITTED_AT_HEADER]);
       return {
         kind: "found",
         fileName: `${overview.slug}-responses.csv`,
         csv: buildCsv(
           columns,
-          stored.map((submission) => buildRow(columns, submission)),
+          submissions.map((submission) => buildRow(columns, submission)),
         ),
       };
     },

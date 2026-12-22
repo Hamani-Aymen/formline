@@ -48,6 +48,33 @@ describe("buildColumns", () => {
     );
     expect(columns.map((column) => column.header)).toEqual(["Name", "Name (2)", "Name (3)"]);
   });
+
+  it("never produces the same header twice, even when a real label looks like a suffixed one", () => {
+    const columns = buildColumns(
+      [
+        { id: "a", type: "SHORT_TEXT", label: "Name" },
+        { id: "b", type: "SHORT_TEXT", label: "Name" },
+        { id: "c", type: "SHORT_TEXT", label: "Name (2)" },
+        { id: "d", type: "SHORT_TEXT", label: "Name" },
+      ],
+      [],
+    );
+    const headers = columns.map((column) => column.header);
+    expect(headers).toEqual(["Name", "Name (3)", "Name (2)", "Name (4)"]);
+    expect(new Set(headers).size).toBe(headers.length);
+  });
+
+  it("avoids a header the writer adds itself", () => {
+    const columns = buildColumns(
+      [
+        { id: "a", type: "SHORT_TEXT", label: "Submitted at" },
+        { id: "b", type: "SHORT_TEXT", label: "Submitted at" },
+      ],
+      [],
+      ["Submitted at"],
+    );
+    expect(columns.map((column) => column.header)).toEqual(["Submitted at (2)", "Submitted at (3)"]);
+  });
 });
 
 function snapshot(id: string, label: string): SnapshotField {

@@ -47,8 +47,16 @@ export interface ResponseRow {
  * order. Pairs that exist only in older submissions follow, in the order they first appeared
  * (`historical` is already ordered by earliest submission, then snapshot position). Headings have
  * no column.
+ *
+ * Headers are unique. The first column with a label keeps it; a later column with the same label
+ * gets ` (2)`, ` (3)` and so on, skipping any header that is already a real label or in
+ * `reservedHeaders` (a fixed column the writer adds itself, such as the CSV's first one).
  */
-export function buildColumns(current: readonly CurrentField[], historical: readonly SnapshotColumn[]): ResponseColumn[] {
+export function buildColumns(
+  current: readonly CurrentField[],
+  historical: readonly SnapshotColumn[],
+  reservedHeaders: readonly string[] = [],
+): ResponseColumn[] {
   const seen = new Set<string>();
   const columns: ResponseColumn[] = [];
   const add = (fieldId: string, label: string, type: FieldType): void => {
@@ -69,11 +77,21 @@ export function buildColumns(current: readonly CurrentField[], historical: reado
     add(pair.fieldId, pair.label, pair.type);
   }
 
-  const counts = new Map<string, number>();
+  // Real labels are never given away as a suffixed header, and the first column to use a label keeps it.
+  const taken = new Set<string>([...reservedHeaders, ...columns.map((column) => column.snapshotLabel)]);
+  const labelUsed = new Set<string>();
   return columns.map((column) => {
-    const count = (counts.get(column.snapshotLabel) ?? 0) + 1;
-    counts.set(column.snapshotLabel, count);
-    return count === 1 ? column : { ...column, header: `${column.snapshotLabel} (${count})` };
+    if (!labelUsed.has(column.snapshotLabel) && !reservedHeaders.includes(column.snapshotLabel)) {
+      labelUsed.add(column.snapshotLabel);
+      return column;
+    }
+    let count = 2;
+    while (taken.has(`${column.snapshotLabel} (${count})`)) {
+      count += 1;
+    }
+    const header = `${column.snapshotLabel} (${count})`;
+    taken.add(header);
+    return { ...column, header };
   });
 }
 
