@@ -73,8 +73,7 @@ This repository is public.
 - No secrets, tokens, or real `.env` values in git
 - `.env.example` contains placeholders only
 - Demo credentials in [SPEC.md](SPEC.md) are public sandbox credentials
-- Session logs, when added, must be sanitized and owner-reviewed before commit
-- Keep product docs free of job-application language
+- Keep product-facing documentation focused on the product's purpose, scope, and behavior
 
 ## Current authorization
 

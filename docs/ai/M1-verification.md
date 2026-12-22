@@ -91,6 +91,78 @@ Each module is reviewed on its own. Milestone 1 then gets one final review of th
 | CSP                                      | 3      | Built Angular app loads with the production CSP                                                                                                                |               |          |           |
 | Typecheck, lint, test, build             | 3      | All four commands succeed after modules 2 and 3                                                                                                                |               |          |           |
 
+## Module 3 slice 5 verification record
+
+Written on 2026-12-22 with owner approval (remediation plan step 6; deploy plan W2). The detail is in [`M1-module-3-remediation-plan.md`](M1-module-3-remediation-plan.md) section 5 (step 1 status and "Steps 2 to 5 status"); this section records the results and what they do not cover. The Module 3 rows in the table above are not filled by this record.
+
+### Runs of 2026-12-21
+
+| Area | Result | Run by |
+| ---- | ------ | ------ |
+| Server `typecheck`, `lint` | Clean | Owner |
+| Server `npm test` | 20 files passed, 1 skipped (`seed-fresh-db.test.ts`); 234 tests passed, 1 skipped; later 236 passed, 1 skipped after the R-D11 HTTP test and the repository rollback and F9 follow-ups | Owner |
+| Server `npm run build` | Finished with no output and no error | Owner terminal |
+| Session concurrency (S12, 4 tests) | Passed against real PostgreSQL (isolation premise `read committed`, then S12 a and d, b, c and e) | Owner |
+| Client `typecheck`, `lint`, `npm test`, `npm run build` | Clean; 3 files, 55 tests; main 247.03 kB | Owner |
+| `npm audit` | 0 vulnerabilities (server, and client on the agent run) | Owner, agent |
+| Docker smoke (head `55c04a9`) | Image built; listening on 3000 and on `PORT=10000`; `/api/health` 200 `{"status":"ok","database":"up"}`; `/` 200 `text/html`; Docker health `healthy`; `uid=1000(node)`; argon2 check `true` | Agent |
+| HTTP checks against the container | Register 201 with `__Host-formline_session` (`Max-Age=604800; Path=/; HttpOnly; Secure; SameSite=Lax`); `/me` with the cookie 200; foreign `Origin` 403 `ORIGIN_NOT_ALLOWED`; unknown `/api` path JSON 404; client route 200 HTML | Agent |
+| Browser walkthrough, Chromium (in-app browser, CDP) | Wrong credentials stay on `/login`; **Use Demo Account** fills and does not sign in; demo sign-in reaches `/dashboard` and survives reload; Logout returns to `/login`; signed-out `/dashboard` redirects to `/login`; registration ends on `/dashboard` with no extra `/api/auth/me`; deleting the session row sends the next navigation to `/login` | Agent |
+| Browser walkthrough, Microsoft Edge | Console clean apart from the expected `401` on `GET /api/auth/me` (no CSP violation); D23 password reveal and mismatch behaviour; real registration; Edge autofill and autofilled sign-in worked; Logout then Back showed the signed-out `/login`. O2 not reproduced | Agent (Computer Use, owner-authorized) |
+| CI on `3687096` | Run `50913504792` passed every step, including both audits and the Docker build | GitHub Actions |
+| Render Blueprint validation | `render blueprints validate render.yaml` (Render CLI v2.45.0) returned `valid: true`, 3 actions (database `formline-db`, service `formline`). The same file also validated against Render's published JSON Schema | Agent, 2026-12-21 |
+
+### Run of 2026-12-22 (fresh clone, kept separate)
+
+A fresh clone of branch `docs/m1-closeout-and-deploy` at commit `ec8cb0b`, followed from the README, on an isolated Compose project (`COMPOSE_PROJECT_NAME=formline-fresh`, volume `formline-fresh_formline_pgdata`, separate from `formline_formline_pgdata`). Agent run, owner-authorized, with the documented commands.
+
+| Step | Result |
+| ---- | ------ |
+| `docker compose up -d db`, `npm ci`, `prisma migrate deploy`, `npm run seed` in `server/` | Exit 0 each; seed reported `userCreated=true`, `passwordReplaced=false`, `attempts=1` |
+| `docker compose up -d --build app` | Healthy; `/api/health` 200 `{"status":"ok","database":"up"}`; `/` 200 `text/html`; a login request from the `127.0.0.1` origin returned 403 |
+| README test-database block (`formline_test`) | `CREATE DATABASE`, then migration exit 0; `DATABASE_URL` unset afterwards |
+| Server `typecheck`, `lint`, `test`, `build` | Exit 0; 20 files passed, 1 skipped; 236 tests passed, 1 skipped |
+| Client `npm ci`, `typecheck`, `lint`, `test`, `build` | Exit 0; 3 files, 62 tests passed; main 250.82 kB |
+| Cleanup | `docker compose -p formline-fresh down -v`; `COMPOSE_PROJECT_NAME` unset |
+
+The counts differ from the 2026-12-21 runs (server 234, then 236; client 55). The two sets are separate evidence; this record does not attribute the client difference (55 to 62) to a specific change.
+
+### Not verified
+
+- Demo-account login against the fresh-clone container (the one request attempted returned 400 because of malformed JSON and was not retried). Login through the UI was exercised on 2026-12-21 only.
+- `render blueprints validate` on the current `render.yaml`. The CLI result above is from 2026-12-21, before `autoDeployTrigger: "off"` was added on 2026-12-22. The current file was checked against Render's published JSON Schema only (valid; an invalid value and an unknown key were rejected).
+- The owner's own manual I2 walkthrough (delegated to the agent on 2026-12-21), the owner's own password manager, and time-based idle and absolute expiry in a browser (covered by server tests only).
+- An actual deploy on Render.
+
+## First Render deploy and live checks (2026-12-22)
+
+Run in order from `M1-deploy-plan.md` section 7. The Blueprint was created in the Render dashboard (agent, in the in-app browser, owner-authorized) from the feature branch `docs/m1-closeout-and-deploy`; the database migration and seed were run by the owner from the workstation. Deploys are manual: `autoDeployTrigger: "off"` in `render.yaml`, and the Blueprint's Auto Sync is set to No (the Blueprint page shows "Sync paused").
+
+| Item | Result |
+| ---- | ------ |
+| Plans | Web service `formline` and database `formline-db` are both on the `free` plan (the dashboard shows **Free** on the service) |
+| Deployed commit | `32bba86`, status Live. The branch has moved on since (documentation only); no deploy was triggered, by design |
+| Database | Created 2026-12-22. Free databases expire 30 days after creation, so about 2027-01-21 (then a 14-day grace period). Recreate or upgrade before then |
+| Migration and seed | Target check printed the same Render host and database name from both the shell variable and the project's dotenv call, and neither was local. `prisma migrate deploy` applied `20261219120000_init`; `npm run seed` printed `userCreated=true passwordReplaced=false attempts=1`; the final `prisma migrate status` reported "Database schema is up to date!". Cleanup of the session `DATABASE_URL` variable was not confirmed |
+| First boot | Two startup crashes (`CLIENT_ORIGIN is required in production`), then a clean start. The Blueprint creates the self-referencing `CLIENT_ORIGIN` (`fromService` `RENDER_EXTERNAL_URL`) in a second step after the service exists, and the server refuses to guess it in production (D10, `server/src/env.ts`). A Blueprint recreation is expected to behave the same way |
+
+| ID | Check | Result |
+| -- | ----- | ------ |
+| L1 | `GET /api/health` | PASS. `200 {"status":"ok","database":"up"}` |
+| L2 | `/` and `/login` load, no console errors or CSP violations | PARTIAL. Both load and render. The page loads only its own stylesheet and script module, plus `GET /api/auth/me` returning the expected `401` when signed out. The served HTML has no inline scripts, no inline event handlers and no external hosts, and the CSP header is present. The browser console itself was not captured (the in-app browser tool could not record console events), so "no console errors" is not proven |
+| L3 | **Use Demo Account**, then sign in | PASS. Fields prefilled and not submitted; sign-in landed on `/dashboard` showing the demo user |
+| L4 | Reload `/dashboard` | PASS. Still signed in |
+| L5 | Logout, then `/dashboard` | PASS. Redirected to `/login` |
+| L6 | Wrong password | PASS. Stayed on `/login` with "The email or password is incorrect." |
+| L7 | Register a new user | PASS. Landed on `/dashboard`; reload kept the session. The throwaway user `live.check.l7@example.com` remains in the live database |
+| L8 | Session cookie attributes | PASS from the `Set-Cookie` header of a login response (curl): `__Host-formline_session`, `Max-Age=604800`, `Path=/`, `HttpOnly`, `Secure`, `SameSite=Lax`, no `Domain`. Not read from browser developer tools; session persistence in the browser (L4, L7) is consistent with it |
+| L9 | Cross-origin `POST /api/auth/login` | PASS. `403 ORIGIN_NOT_ALLOWED`. The same request with the correct origin returned `200` |
+| L10 | Render logs | OWNER-ACCEPTED EXCEPTION. The two first-boot `CLIENT_ORIGIN` crashes above; the running instance logs `Formline server listening on 10000`, and the application logs show no secrets. The server writes no per-request log lines (deferred to Milestone 4), so a 5xx would not show there. Not a clean pass |
+| L11 | First request after more than 15 idle minutes | NOT OBSERVED. A request at 11:18 (more than 30 minutes after the last known request) returned `200` in 0.55 s, so the instance was awake, and the Render events page shows no spin-down. Whether other traffic kept it awake is unknown. The README states the free-plan cold start from Render's documentation, not from an observation |
+| L12 | Proxy trust (`TRUST_PROXY_HOPS=1`) | NOT RUN (owner skipped it). Not verified: that the login rate limiter keys on the real client address behind Render's proxy instead of the proxy's address. Until it is run, do not rely on the per-IP limits in production |
+
+The README live URL and demo credentials were published with L2 partial, L10 as an exception and L11 and L12 not done. The live site also has no form builder yet; the dashboard is an empty shell.
+
 ## Owner commands
 
 Do not treat these as already run. Use Node `26.15.1` (`node -v` must print `v26.15.1`). Tests write permanent `FormSlug` rows, so they only run against a database named `formline_test`. Reset that database with `npm run test:reset` (in `server/`) when it accumulates test data.
@@ -140,7 +212,7 @@ npm audit
 - `migrate diff` exits `0` when the migrated database matches `schema.prisma`.
 - To reset test data, run `npm run test:reset` yourself. It applies the same guard as the tests (database `formline_test`, loopback host) and then runs `prisma migrate reset --force` against that database only. Prisma refuses `migrate reset` from an AI agent session without explicit owner consent, so the owner runs it.
 
-Client, working directory `client/`. The client `npm test` is a placeholder echo. Record it as N/A, never as PASS:
+Client, working directory `client/`. The client `npm test` runs the client unit tests (3 files, 62 tests in the 2026-12-22 fresh-clone run):
 
 ```powershell
 npm ci

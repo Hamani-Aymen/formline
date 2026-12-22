@@ -2,14 +2,14 @@
 
 ## 1. Context and goal
 
-Build a working, client-ready MVP of **Formline**, a simplified, document-style SaaS form builder inspired by Tally ([tally.so](https://tally.so)).
+Build a working MVP of **Formline**, a simplified, document-style SaaS form builder inspired by Tally ([tally.so](https://tally.so)).
 
-- **Audience:** People who open the live URL, sign in, create and publish a form, fill it out as a respondent, and inspect the responses. The public GitHub repo and AI session logs are part of the delivery.
+- **Audience:** People who open the live URL, sign in, create and publish a form, fill it out as a respondent, and inspect the responses.
 - **Minimum required:** User login, form creation, and hosted live online.
 - **Explicitly out of scope:** Payments, subscriptions, pricing plans, billing, teams/orgs.
 - **Working model:** AI coding agents write the implementation under strict engineering rules. The human engineer sets tasks, reviews every diff, owns database migrations, and makes all git commits manually.
 
-Owner-approved decisions in this file override the original brief where they differ. Those overrides are listed in [Locked decisions](#9-locked-decisions).
+Owner-approved decisions in this file are authoritative. They are listed in [Locked decisions](#9-locked-decisions).
 
 ## 2. Locked tech stack and architecture
 
@@ -111,7 +111,7 @@ Public form filling is out of scope for Milestone 1. The finished Milestone 1 ap
 
 #### Module 1 — Platform and Persistence Foundation
 
-- Scaffold `/server`, `/client`, `Dockerfile`, `docker-compose.yml`, `.env.example`, `render.yaml`, `.github/workflows/ci.yml`, `.github/dependabot.yml`, `.github/pull_request_template.md`, `session-logs/.gitkeep`. `AGENTS.md` already exists.
+- Scaffold `/server`, `/client`, `Dockerfile`, `docker-compose.yml`, `.env.example`, `render.yaml`, `.github/workflows/ci.yml`, `.github/dependabot.yml`, `.github/pull_request_template.md`. `AGENTS.md` already exists.
 - Pin the locked runtime, framework, and dependency versions. Configure Prisma 7, generate the client, and create the full schema, including the hand-written `FormSlug` migration.
 - `GET /api/health` is readiness: the process is up and the database responds. Docker `HEALTHCHECK` uses this endpoint. This MVP has no separate process-only liveness endpoint.
 - Module 1 Docker image runs the server as a non-root user, generates the Prisma client during build, and uses that health check. The Angular production build and production CSP land in module 3.
@@ -173,15 +173,14 @@ Public form filling is out of scope for Milestone 1. The finished Milestone 1 ap
 
 - Polish empty states, loading skeletons, toast notifications, 404 page, and mobile responsiveness.
 - Run seed safely on startup or via deploy release command so the demo account is always ready on live hosting.
-- Write `README.md`: live demo link and credentials, product overview, architecture, local Docker run instructions, testing instructions, and link to `session-logs/`.
+- Write `README.md`: live demo link and credentials, product overview, architecture, local Docker run instructions, and testing instructions.
 - Deploy live on **Render** using `render.yaml` and verify every flow on the live HTTPS URL.
 
-## 6. Delivery checklist
+## 6. Release checklist
 
 1. **Live hosted URL** and demo credentials (`demo@formline.app` / `FormlineDemo2026!`).
 2. **Public GitHub repo:** `https://github.com/Hamani-Aymen/formline`.
-3. **AI agent session logs:** sanitized, owner-reviewed exports in `session-logs/` (`01-foundation-auth.md` → `04-polish-deploy.md`).
-4. **Short written description:** What Formline is, how it works, which features were chosen and why, and what would be built next (conditional logic, custom themes, webhooks/email notifications, file uploads, team workspaces).
+3. **README:** What Formline is, how it works, and what is planned next (conditional logic, custom themes, webhooks/email notifications, file uploads, team workspaces).
 
 ## 7. Seed contract
 
