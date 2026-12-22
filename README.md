@@ -9,10 +9,10 @@ Formline is a simplified, document-style form builder inspired by [Tally](https:
 | Platform: Express API, PostgreSQL schema and migrations, Docker image, CI | Implemented |
 | Demo data: idempotent seed with a demo account and two published forms | Implemented |
 | Authentication: register, login, logout, server-side sessions, rate limits, Login and Register pages, protected dashboard shell | Implemented |
-| Form builder and forms API | Planned |
-| Public form page, submissions, responses table and CSV export | Planned |
-
-The dashboard is an empty shell until the form builder lands.
+| Forms API and form builder: create, edit, duplicate and delete forms, autosave, preview, publish and unpublish | Implemented |
+| Dashboard: form cards with status, response count and Edit, Responses, Copy Link, Duplicate and Delete actions | Implemented |
+| Public form page (`/f/:slug`) and submissions: answer validation and thank-you screen, rate limited | Implemented |
+| Responses page: summary, paginated responses table and CSV export | Implemented |
 
 ## Live demo
 
@@ -26,7 +26,9 @@ The app runs on Render's free plan. After 15 minutes without traffic the service
 
 - One container. Express serves the JSON API under `/api` and the built Angular app from the same origin, so production needs no CORS.
 - PostgreSQL 16 through Prisma. Sessions are stored in the database and sent in an `HttpOnly` cookie (`__Host-` prefixed and `Secure` in production). Passwords are hashed with Argon2id.
-- Authentication API request payloads are validated with Zod. Login and registration are rate limited.
+- API request payloads are validated with Zod. State-changing API requests must carry a matching `Origin` and the `X-Formline-Request: 1` header. Login, registration and the public form routes are rate limited.
+- Forms belong to the signed-in user who created them. The builder saves edits automatically, and a form gets a public link at `/f/:slug` when it is published. Anyone with the link can fill in a published form without an account.
+- The owner reads the responses in a paginated table and can download them as a CSV file (UTF-8 with a byte order mark, spreadsheet formula neutralization, refused above 25 MiB).
 - Angular 22 (standalone components and signals) with Tailwind CSS for the client.
 
 Product requirements, data model and locked decisions are in [SPEC.md](SPEC.md). Design notes and verification records are in [docs/](docs/).
@@ -102,7 +104,7 @@ npm test
 npm run build
 ```
 
-The detailed verification checklist is in [docs/ai/M1-verification.md](docs/ai/M1-verification.md).
+The detailed verification checklists are in [docs/ai/M1-verification.md](docs/ai/M1-verification.md) (Milestone 1) and [docs/ai/M2-M3-verification.md](docs/ai/M2-M3-verification.md) (Milestones 2 and 3).
 
 ## Security
 
