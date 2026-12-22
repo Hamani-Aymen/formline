@@ -1,6 +1,6 @@
 # Milestones 2 and 3 plan: Form builder, public submission, dashboard and responses
 
-Status: **draft 4, awaiting owner approval.** Draft 2 was draft 1 reviewed against the code and the Milestone 1 documents. Draft 3 added the points raised by external reviews that the checkout confirms. Draft 4 resolves the points where the reviews disagreed (P2, P12, P18) with one synthesized option each, on the owner's instruction. This document changes no code. Implementation starts only after the owner approves this plan, and then one slice at a time (section 5).
+Status: **draft 4, approved; Milestones 2 and 3 are implemented** (see [`M2-M3-verification.md`](M2-M3-verification.md)). Draft 2 was draft 1 reviewed against the code and the Milestone 1 documents. Draft 3 added the points raised by external reviews that the checkout confirms. Draft 4 resolves the points where the reviews disagreed (P2, P12, P18) with one synthesized option each, on the owner's instruction. This document changes no code. Implementation proceeded one slice at a time (section 5).
 
 Branch: `feat/m2-m3-forms-and-responses`. The scope of this branch is the whole of Milestones 2 and 3: this plan and then the implementation, slice by slice. Implementation never happens on `develop` or `main` (`.cursor/rules/branch-workflow.mdc`).
 
@@ -168,12 +168,10 @@ Each slice lands its API, UI where it has UI, tests and a verification-doc updat
 
 ## 6. Verification (owner runs; agents do not run terminals by default)
 
-The verification record is `docs/ai/M2-M3-verification.md`, created in slice A and extended per slice. Results stay empty until the owner runs the checks.
+The verification record is `docs/ai/M2-M3-verification.md`, created in slice A and extended per slice.
 
 Per slice, from the repository root, the owner runs the same set as Milestone 1 (typecheck, lint, build, tests). The exact commands are listed in the slice's hand-off and recorded in the verification doc. After slice D, one whole-milestone pass includes a Docker build, a manual end-to-end walk (sign in, create, edit, publish, submit publicly, view responses, export CSV, delete), live check L12 (owner's call; if it stays skipped, per-IP limits on the public routes are unverified in production and one shared bucket is possible) and a redeploy to Render by the owner (deploys are manual, `autoDeployTrigger: "off"`).
 
-## 7. Approval requested
+## 7. Approval
 
-1. Approve this plan, or list changes.
-2. Confirm or change P1 to P18 (P2, P12 and P18 are the synthesized options). L12 stays your call: it blocks nothing in slice A; the risk is recorded in P1 and in section 6.
-3. Authorize slice A.
+The plan and slices A to D were approved, and Milestones 2 and 3 are implemented.

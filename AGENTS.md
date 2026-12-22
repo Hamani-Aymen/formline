@@ -77,4 +77,4 @@ This repository is public.
 
 ## Current authorization
 
-Work lands through feature branches and pull requests into `develop`, then `main`. Milestone 1 is complete. Milestones 2 and 3 are planned in `docs/ai/M2-M3-plan.md`; each slice (A to D) needs separate owner approval before implementation.
+Work lands through feature branches and pull requests into `develop`, then `main`. Milestones 1, 2 and 3 are implemented and deployed. Later work follows the same branch and approval rules.
