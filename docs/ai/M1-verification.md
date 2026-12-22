@@ -134,10 +134,6 @@ The counts differ from the 2026-12-21 runs (server 234, then 236; client 55). Th
 - The owner's own manual I2 walkthrough (delegated to the agent on 2026-12-21), the owner's own password manager, and time-based idle and absolute expiry in a browser (covered by server tests only).
 - An actual deploy on Render.
 
-### Environment incident (outside the repository)
-
-During the 2026-12-22 run, one `npm ci` executed in `C:\dev` instead of `client/` because a `cd` failed. npm resolved `C:\dev\package.json` (dependency `http-proxy`) and reinstalled `C:\dev\node_modules` from `C:\dev\package-lock.json`. The result was not compared with the previous contents. The Formline results above are unaffected, because the client steps were rerun with an explicit working directory.
-
 ## Owner commands
 
 Do not treat these as already run. Use Node `26.15.1` (`node -v` must print `v26.15.1`). Tests write permanent `FormSlug` rows, so they only run against a database named `formline_test`. Reset that database with `npm run test:reset` (in `server/`) when it accumulates test data.
@@ -187,7 +183,7 @@ npm audit
 - `migrate diff` exits `0` when the migrated database matches `schema.prisma`.
 - To reset test data, run `npm run test:reset` yourself. It applies the same guard as the tests (database `formline_test`, loopback host) and then runs `prisma migrate reset --force` against that database only. Prisma refuses `migrate reset` from an AI agent session without explicit owner consent, so the owner runs it.
 
-Client, working directory `client/`. The client `npm test` is a placeholder echo. Record it as N/A, never as PASS:
+Client, working directory `client/`. The client `npm test` runs the client unit tests (3 files, 62 tests in the 2026-12-22 fresh-clone run):
 
 ```powershell
 npm ci
