@@ -1,0 +1,334 @@
+import { provideHttpClient, withInterceptors } from "@angular/common/http";
+import { HttpTestingController, provideHttpClientTesting, type TestRequest } from "@angular/common/http/testing";
+import { TestBed, type ComponentFixture } from "@angular/core/testing";
+import { ActivatedRoute, convertToParamMap, provideRouter } from "@angular/router";
+import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { authInterceptor } from "../auth/auth.interceptor";
+import type { Form } from "../forms/form-types";
+import { AUTOSAVE_DELAY_MS, BuilderPage } from "./builder.page";
+
+function form(overrides: Partial<Form> = {}): Form {
+  return {
+    id: "f1",
+    title: "Survey",
+    description: null,
+    status: "DRAFT",
+    thankYouMessage: "Thanks",
+    slug: "survey",
+    isCanonical: false,
+    createdAt: "2026-01-01T00:00:00.000Z",
+    updatedAt: "2026-01-01T00:00:00.000Z",
+    fields: [{ id: "a", type: "SHORT_TEXT", label: "Name", placeholder: null, required: false, options: null, order: 0 }],
+    ...overrides,
+  };
+}
+
+function configure(): HttpTestingController {
+  TestBed.configureTestingModule({
+    providers: [
+      provideRouter([]),
+      provideHttpClient(withInterceptors([authInterceptor])),
+      provideHttpClientTesting(),
+      { provide: ActivatedRoute, useValue: { snapshot: { paramMap: convertToParamMap({ id: "f1" }) } } },
+    ],
+  });
+  return TestBed.inject(HttpTestingController);
+}
+
+async function flushMicrotasks(): Promise<void> {
+  for (let i = 0; i < 5; i += 1) {
+    await Promise.resolve();
+  }
+}
+
+/** Moves the fake clock, then lets the save queue start its request. */
+async function advance(ms: number): Promise<void> {
+  vi.advanceTimersByTime(ms);
+  await flushMicrotasks();
+}
+
+function root(fixture: ComponentFixture<BuilderPage>): HTMLElement {
+  return fixture.nativeElement as HTMLElement;
+}
+
+async function open(loaded: Form): Promise<{ fixture: ComponentFixture<BuilderPage>; ctrl: HttpTestingController }> {
+  const ctrl = configure();
+  const fixture = TestBed.createComponent(BuilderPage);
+  fixture.detectChanges();
+  ctrl.expectOne("/api/forms/f1").flush({ form: loaded });
+  await flushMicrotasks();
+  fixture.detectChanges();
+  return { fixture, ctrl };
+}
+
+function query<T extends HTMLElement>(fixture: ComponentFixture<BuilderPage>, selector: string): T {
+  const element = root(fixture).querySelector<T>(selector);
+  if (element === null) {
+    throw new Error(`missing ${selector}`);
+  }
+  return element;
+}
+
+function typeInto(fixture: ComponentFixture<BuilderPage>, selector: string, value: string): void {
+  const input = query<HTMLInputElement>(fixture, selector);
+  input.value = value;
+  input.dispatchEvent(new Event("input"));
+  fixture.detectChanges();
+}
+
+function status(fixture: ComponentFixture<BuilderPage>): string {
+  return query(fixture, '[data-testid="save-status"]').textContent?.trim() ?? "";
+}
+
+function savedForm(sent: Form, overrides: Partial<Form> = {}): Form {
+  return { ...sent, updatedAt: "2026-01-01T00:00:05.000Z", ...overrides };
+}
+
+function expectSave(ctrl: HttpTestingController): TestRequest {
+  return ctrl.expectOne({ method: "PUT", url: "/api/forms/f1" });
+}
+
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+
+afterEach(() => {
+  vi.useRealTimers();
+  TestBed.inject(HttpTestingController).verify();
+});
+
+describe("BuilderPage", () => {
+  it("loads the form into the editor", async () => {
+    const { fixture } = await open(form({ description: "About" }));
+    expect(query<HTMLInputElement>(fixture, "#form-title").value).toBe("Survey");
+    expect(query<HTMLTextAreaElement>(fixture, "#form-description").value).toBe("About");
+    expect(query<HTMLInputElement>(fixture, '[aria-label="Label of block 1"]').value).toBe("Name");
+    expect(status(fixture)).toBe("Saved");
+  });
+
+  it("shows a not-found state for a missing form", async () => {
+    const ctrl = configure();
+    const fixture = TestBed.createComponent(BuilderPage);
+    fixture.detectChanges();
+    ctrl.expectOne("/api/forms/f1").flush({ error: { code: "NOT_FOUND" } }, { status: 404, statusText: "Not Found" });
+    await flushMicrotasks();
+    fixture.detectChanges();
+    expect(root(fixture).textContent).toContain("This form was not found.");
+  });
+
+  it("autosaves the whole form after a pause and merges the saved revision and ids", async () => {
+    const { fixture, ctrl } = await open(form());
+    typeInto(fixture, "#form-title", "Renamed");
+    expect(status(fixture)).toBe("Unsaved changes");
+    await advance(AUTOSAVE_DELAY_MS - 1);
+    ctrl.expectNone("/api/forms/f1");
+    await advance(1);
+    const request = expectSave(ctrl);
+    expect(request.request.body).toMatchObject({ title: "Renamed", updatedAt: "2026-01-01T00:00:00.000Z", status: "DRAFT" });
+    await flushMicrotasks();
+    fixture.detectChanges();
+    expect(status(fixture)).toBe("Saving…");
+    request.flush({ form: savedForm(form({ title: "Renamed" })) });
+    await flushMicrotasks();
+    fixture.detectChanges();
+    expect(status(fixture)).toBe("Saved");
+  });
+
+  it("keeps one save in flight and sends what was typed meanwhile in one follow-up with the new revision", async () => {
+    const { fixture, ctrl } = await open(form());
+    typeInto(fixture, "#form-title", "One");
+    await advance(AUTOSAVE_DELAY_MS);
+    const first = expectSave(ctrl);
+    await flushMicrotasks();
+
+    typeInto(fixture, "#form-title", "Two");
+    typeInto(fixture, "#form-title", "Three");
+    await advance(AUTOSAVE_DELAY_MS);
+    ctrl.expectNone("/api/forms/f1");
+
+    first.flush({ form: savedForm(form({ title: "One" })) });
+    await flushMicrotasks();
+    const second = expectSave(ctrl);
+    expect(second.request.body).toMatchObject({ title: "Three", updatedAt: "2026-01-01T00:00:05.000Z" });
+    second.flush({ form: savedForm(form({ title: "Three" }), { updatedAt: "2026-01-01T00:00:06.000Z" }) });
+    await flushMicrotasks();
+    fixture.detectChanges();
+    expect(status(fixture)).toBe("Saved");
+  });
+
+  it("sends a new block without an id, then sends its server id on the next save", async () => {
+    const { fixture, ctrl } = await open(form());
+    query(fixture, '[data-testid="add-block"]').click();
+    fixture.detectChanges();
+    const emailOption = Array.from(root(fixture).querySelectorAll<HTMLButtonElement>('[data-testid="block-menu"] button')).find((b) => b.textContent?.includes("Email"));
+    emailOption?.click();
+    fixture.detectChanges();
+    typeInto(fixture, '[aria-label="Label of block 2"]', "Contact");
+    await advance(AUTOSAVE_DELAY_MS);
+    const first = expectSave(ctrl);
+    const body = first.request.body as { fields: { id?: string; label: string }[] };
+    expect(body.fields.map((f) => [f.id, f.label])).toEqual([["a", "Name"], [undefined, "Contact"]]);
+    await flushMicrotasks();
+    first.flush({
+      form: savedForm(
+        form({
+          fields: [
+            { id: "a", type: "SHORT_TEXT", label: "Name", placeholder: null, required: false, options: null, order: 0 },
+            { id: "b", type: "EMAIL", label: "Contact", placeholder: null, required: false, options: null, order: 1 },
+          ],
+        }),
+      ),
+    });
+    await flushMicrotasks();
+
+    typeInto(fixture, "#form-title", "Later");
+    await advance(AUTOSAVE_DELAY_MS);
+    const second = expectSave(ctrl);
+    const next = second.request.body as { fields: { id?: string }[] };
+    expect(next.fields.map((f) => f.id)).toEqual(["a", "b"]);
+    second.flush({ form: savedForm(form()) });
+    await flushMicrotasks();
+  });
+
+  it("opens the block menu with a slash, filters it and adds the first match on Enter", async () => {
+    const { fixture } = await open(form());
+    const input = query<HTMLInputElement>(fixture, "#add-block");
+    input.value = "/rat";
+    input.dispatchEvent(new Event("input"));
+    fixture.detectChanges();
+    const options = Array.from(root(fixture).querySelectorAll('[data-testid="block-menu"] button')).map((b) => b.textContent?.trim() ?? "");
+    expect(options).toHaveLength(1);
+    expect(options[0]).toContain("Rating");
+    input.dispatchEvent(new KeyboardEvent("keydown", { key: "Enter", cancelable: true }));
+    fixture.detectChanges();
+    expect(root(fixture).querySelector('[data-testid="block-1"]')?.textContent).toContain("Rating");
+    expect(root(fixture).querySelector('[data-testid="block-menu"]')).toBeNull();
+  });
+
+  it("explains why a form cannot be published and stays a draft", async () => {
+    const { fixture, ctrl } = await open(form({ fields: [] }));
+    query(fixture, '[data-testid="publish"]').click();
+    fixture.detectChanges();
+    expect(query(fixture, '[data-testid="blocked"]').textContent).toContain("Add at least one block.");
+    expect(status(fixture)).toBe("Not saved");
+    ctrl.expectNone("/api/forms/f1");
+  });
+
+  it("publishes a valid form with one immediate save", async () => {
+    const { fixture, ctrl } = await open(form());
+    query(fixture, '[data-testid="publish"]').click();
+    await flushMicrotasks();
+    fixture.detectChanges();
+    const request = expectSave(ctrl);
+    expect(request.request.body).toMatchObject({ status: "PUBLISHED" });
+    request.flush({ form: savedForm(form({ status: "PUBLISHED" })) });
+    await flushMicrotasks();
+    fixture.detectChanges();
+    expect(root(fixture).textContent).toContain("Copy public link");
+    expect(query(fixture, '[data-testid="unpublish"]')).toBeTruthy();
+  });
+
+  it("keeps an invalid edit on a published form local, with an explanation, and saves once it is fixed", async () => {
+    const { fixture, ctrl } = await open(form({ status: "PUBLISHED" }));
+    typeInto(fixture, '[aria-label="Label of block 1"]', "");
+    await advance(AUTOSAVE_DELAY_MS);
+    ctrl.expectNone("/api/forms/f1");
+    await flushMicrotasks();
+    fixture.detectChanges();
+    expect(query(fixture, '[data-testid="blocked"]').textContent).toContain("Block 1: add a label.");
+    expect(query<HTMLInputElement>(fixture, '[aria-label="Label of block 1"]').value).toBe("");
+
+    typeInto(fixture, '[aria-label="Label of block 1"]', "Name again");
+    await advance(AUTOSAVE_DELAY_MS);
+    const request = expectSave(ctrl);
+    expect((request.request.body as { fields: { label: string }[] }).fields[0]?.label).toBe("Name again");
+    request.flush({ form: savedForm(form({ status: "PUBLISHED" })) });
+    await flushMicrotasks();
+  });
+
+  it("hides Unpublish for a canonical form", async () => {
+    const { fixture } = await open(form({ status: "PUBLISHED", isCanonical: true }));
+    expect(root(fixture).querySelector('[data-testid="unpublish"]')).toBeNull();
+    expect(root(fixture).textContent).toContain("Copy public link");
+  });
+
+  it("shows a conflict state that keeps the local edits and does not blame another person", async () => {
+    const { fixture, ctrl } = await open(form());
+    typeInto(fixture, "#form-title", "My edit");
+    await advance(AUTOSAVE_DELAY_MS);
+    expectSave(ctrl).flush({ error: { code: "FORM_CONFLICT" } }, { status: 409, statusText: "Conflict" });
+    await flushMicrotasks();
+    fixture.detectChanges();
+    const alert = root(fixture).querySelector('[role="alert"]')?.textContent ?? "";
+    expect(alert).toContain("Reload");
+    expect(alert).not.toMatch(/someone|another person|another user/iu);
+    expect(query<HTMLInputElement>(fixture, "#form-title").value).toBe("My edit");
+
+    typeInto(fixture, "#form-title", "More typing");
+    await advance(AUTOSAVE_DELAY_MS);
+    ctrl.expectNone("/api/forms/f1");
+
+    query(fixture, '[data-testid="reload"]').click();
+    ctrl.expectOne("/api/forms/f1").flush({ form: form({ title: "Saved title", updatedAt: "2026-01-01T00:00:09.000Z" }) });
+    await flushMicrotasks();
+    fixture.detectChanges();
+    expect(query<HTMLInputElement>(fixture, "#form-title").value).toBe("Saved title");
+    expect(status(fixture)).toBe("Saved");
+  });
+
+  it("explains a 413 and tries again after the next edit", async () => {
+    const { fixture, ctrl } = await open(form());
+    typeInto(fixture, "#form-title", "Big");
+    await advance(AUTOSAVE_DELAY_MS);
+    expectSave(ctrl).flush({ error: { code: "PAYLOAD_TOO_LARGE" } }, { status: 413, statusText: "Payload Too Large" });
+    await flushMicrotasks();
+    fixture.detectChanges();
+    expect(root(fixture).textContent).toContain("This form is too large to save.");
+
+    typeInto(fixture, "#form-title", "Smaller");
+    await advance(AUTOSAVE_DELAY_MS);
+    const retry = expectSave(ctrl);
+    retry.flush({ form: savedForm(form({ title: "Smaller" })) });
+    await flushMicrotasks();
+  });
+
+  it("shows an error with a retry after a network failure and keeps the edits", async () => {
+    const { fixture, ctrl } = await open(form());
+    typeInto(fixture, "#form-title", "Offline edit");
+    await advance(AUTOSAVE_DELAY_MS);
+    expectSave(ctrl).error(new ProgressEvent("error"));
+    await flushMicrotasks();
+    fixture.detectChanges();
+    expect(root(fixture).textContent).toContain("Cannot reach the server");
+    expect(query<HTMLInputElement>(fixture, "#form-title").value).toBe("Offline edit");
+
+    query(fixture, '[data-testid="retry"]').click();
+    await flushMicrotasks();
+    const request = expectSave(ctrl);
+    expect((request.request.body as { title: string }).title).toBe("Offline edit");
+    request.flush({ form: savedForm(form({ title: "Offline edit" })) });
+    await flushMicrotasks();
+    fixture.detectChanges();
+    expect(status(fixture)).toBe("Saved");
+  });
+
+  it("does not save a blank title", async () => {
+    const { fixture, ctrl } = await open(form());
+    typeInto(fixture, "#form-title", "   ");
+    await advance(AUTOSAVE_DELAY_MS);
+    ctrl.expectNone("/api/forms/f1");
+    await flushMicrotasks();
+    fixture.detectChanges();
+    expect(query(fixture, '[data-testid="blocked"]').textContent).toContain("Add a title.");
+  });
+
+  it("previews the form without sending anything", async () => {
+    const { fixture, ctrl } = await open(form());
+    const preview = Array.from(root(fixture).querySelectorAll<HTMLButtonElement>("header button")).find((b) => b.textContent?.includes("Preview"));
+    preview?.click();
+    fixture.detectChanges();
+    expect(root(fixture).textContent).toContain("Preview. Nothing is sent from here.");
+    expect(query<HTMLButtonElement>(fixture, "button[type=submit]").disabled).toBe(true);
+    ctrl.expectNone("/api/forms/f1");
+  });
+});
