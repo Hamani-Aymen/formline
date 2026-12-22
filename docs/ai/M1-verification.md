@@ -91,6 +91,53 @@ Each module is reviewed on its own. Milestone 1 then gets one final review of th
 | CSP                                      | 3      | Built Angular app loads with the production CSP                                                                                                                |               |          |           |
 | Typecheck, lint, test, build             | 3      | All four commands succeed after modules 2 and 3                                                                                                                |               |          |           |
 
+## Module 3 slice 5 verification record
+
+Written on 2026-12-22 with owner approval (remediation plan step 6; deploy plan W2). The detail is in [`M1-module-3-remediation-plan.md`](M1-module-3-remediation-plan.md) section 5 (step 1 status and "Steps 2 to 5 status"); this section records the results and what they do not cover. The Module 3 rows in the table above are not filled by this record.
+
+### Runs of 2026-12-21
+
+| Area | Result | Run by |
+| ---- | ------ | ------ |
+| Server `typecheck`, `lint` | Clean | Owner |
+| Server `npm test` | 20 files passed, 1 skipped (`seed-fresh-db.test.ts`); 234 tests passed, 1 skipped; later 236 passed, 1 skipped after the R-D11 HTTP test and the repository rollback and F9 follow-ups | Owner |
+| Server `npm run build` | Finished with no output and no error | Owner terminal |
+| Session concurrency (S12, 4 tests) | Passed against real PostgreSQL (isolation premise `read committed`, then S12 a and d, b, c and e) | Owner |
+| Client `typecheck`, `lint`, `npm test`, `npm run build` | Clean; 3 files, 55 tests; main 247.03 kB | Owner |
+| `npm audit` | 0 vulnerabilities (server, and client on the agent run) | Owner, agent |
+| Docker smoke (head `55c04a9`) | Image built; listening on 3000 and on `PORT=10000`; `/api/health` 200 `{"status":"ok","database":"up"}`; `/` 200 `text/html`; Docker health `healthy`; `uid=1000(node)`; argon2 check `true` | Agent |
+| HTTP checks against the container | Register 201 with `__Host-formline_session` (`Max-Age=604800; Path=/; HttpOnly; Secure; SameSite=Lax`); `/me` with the cookie 200; foreign `Origin` 403 `ORIGIN_NOT_ALLOWED`; unknown `/api` path JSON 404; client route 200 HTML | Agent |
+| Browser walkthrough, Chromium (in-app browser, CDP) | Wrong credentials stay on `/login`; **Use Demo Account** fills and does not sign in; demo sign-in reaches `/dashboard` and survives reload; Logout returns to `/login`; signed-out `/dashboard` redirects to `/login`; registration ends on `/dashboard` with no extra `/api/auth/me`; deleting the session row sends the next navigation to `/login` | Agent |
+| Browser walkthrough, Microsoft Edge | Console clean apart from the expected `401` on `GET /api/auth/me` (no CSP violation); D23 password reveal and mismatch behaviour; real registration; Edge autofill and autofilled sign-in worked; Logout then Back showed the signed-out `/login`. O2 not reproduced | Agent (Computer Use, owner-authorized) |
+| CI on `3687096` | Run `50913504792` passed every step, including both audits and the Docker build | GitHub Actions |
+| Render Blueprint validation | `render blueprints validate render.yaml` (Render CLI v2.45.0) returned `valid: true`, 3 actions (database `formline-db`, service `formline`). The same file also validated against Render's published JSON Schema | Agent, 2026-12-21 |
+
+### Run of 2026-12-22 (fresh clone, kept separate)
+
+A fresh clone of branch `docs/m1-closeout-and-deploy` at commit `ec8cb0b`, followed from the README, on an isolated Compose project (`COMPOSE_PROJECT_NAME=formline-fresh`, volume `formline-fresh_formline_pgdata`, separate from `formline_formline_pgdata`). Agent run, owner-authorized, with the documented commands.
+
+| Step | Result |
+| ---- | ------ |
+| `docker compose up -d db`, `npm ci`, `prisma migrate deploy`, `npm run seed` in `server/` | Exit 0 each; seed reported `userCreated=true`, `passwordReplaced=false`, `attempts=1` |
+| `docker compose up -d --build app` | Healthy; `/api/health` 200 `{"status":"ok","database":"up"}`; `/` 200 `text/html`; a login request from the `127.0.0.1` origin returned 403 |
+| README test-database block (`formline_test`) | `CREATE DATABASE`, then migration exit 0; `DATABASE_URL` unset afterwards |
+| Server `typecheck`, `lint`, `test`, `build` | Exit 0; 20 files passed, 1 skipped; 236 tests passed, 1 skipped |
+| Client `npm ci`, `typecheck`, `lint`, `test`, `build` | Exit 0; 3 files, 62 tests passed; main 250.82 kB |
+| Cleanup | `docker compose -p formline-fresh down -v`; `COMPOSE_PROJECT_NAME` unset |
+
+The counts differ from the 2026-12-21 runs (server 234, then 236; client 55). The two sets are separate evidence; this record does not attribute the client difference (55 to 62) to a specific change.
+
+### Not verified
+
+- Demo-account login against the fresh-clone container (the one request attempted returned 400 because of malformed JSON and was not retried). Login through the UI was exercised on 2026-12-21 only.
+- `render blueprints validate` on the current `render.yaml`. The CLI result above is from 2026-12-21, before `autoDeployTrigger: "off"` was added on 2026-12-22. The current file was checked against Render's published JSON Schema only (valid; an invalid value and an unknown key were rejected).
+- The owner's own manual I2 walkthrough (delegated to the agent on 2026-12-21), the owner's own password manager, and time-based idle and absolute expiry in a browser (covered by server tests only).
+- An actual deploy on Render.
+
+### Environment incident (outside the repository)
+
+During the 2026-12-22 run, one `npm ci` executed in `C:\dev` instead of `client/` because a `cd` failed. npm resolved `C:\dev\package.json` (dependency `http-proxy`) and reinstalled `C:\dev\node_modules` from `C:\dev\package-lock.json`. The result was not compared with the previous contents. The Formline results above are unaffected, because the client steps were rerun with an explicit working directory.
+
 ## Owner commands
 
 Do not treat these as already run. Use Node `26.15.1` (`node -v` must print `v26.15.1`). Tests write permanent `FormSlug` rows, so they only run against a database named `formline_test`. Reset that database with `npm run test:reset` (in `server/`) when it accumulates test data.
