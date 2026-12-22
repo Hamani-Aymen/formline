@@ -8,6 +8,9 @@ services:
     name: formline
     runtime: docker
     plan: free
+    # Deploys are manual: migrations are applied by hand before a deploy (docs/ai/M1-deploy-plan.md).
+    # Quoted on purpose: an unquoted off is a boolean in YAML.
+    autoDeployTrigger: "off"
     dockerfilePath: ./Dockerfile
     dockerContext: .
     healthCheckPath: /api/health
