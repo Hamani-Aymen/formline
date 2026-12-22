@@ -13,7 +13,8 @@ import {
   type SavedForm,
   type TestUser,
 } from "../testing/api-harness.js";
-import { createSideClient, delay } from "../testing/seed-harness.js";
+import { waitUntilBlockedBy } from "../testing/lock-wait.js";
+import { createSideClient } from "../testing/seed-harness.js";
 import { readTestEnv } from "../testing/test-database.js";
 
 const env = readTestEnv();
@@ -152,6 +153,15 @@ describe("POST /api/public/forms/:slug/submissions", () => {
     expect(snapshot[1]?.options).toBeNull();
   });
 
+  it("treats a raw __proto__ answer key like any other unknown key and stores nothing", async () => {
+    const { form, ids } = await publishedForm();
+    const raw = `{"answers":{"${ids.name}":"Ada","__proto__":"x"}}`;
+    const response = await api.post(`/api/public/forms/${form.slug}/submissions`).set("Content-Type", "application/json").send(raw);
+    expect(response.status).toBe(400);
+    expect(response.body.error.details.fields).toEqual([{ path: "answers", code: "FIELD_UNKNOWN" }]);
+    expect(await prisma.submission.count({ where: { formId: form.id } })).toBe(0);
+  });
+
   it("keeps the stored snapshot unchanged when the form is edited or a field is deleted later", async () => {
     const { form, ids } = await publishedForm();
     expect((await submit(form.slug, { answers: { [ids.name]: "Ada", [ids.notes]: "hello" } })).status).toBe(201);
@@ -251,15 +261,8 @@ describe("POST /api/public/forms/:slug/submissions", () => {
       await side.query("BEGIN");
       await side.query(`SELECT "id" FROM "Form" WHERE "id" = $1::uuid FOR UPDATE`, [form.id]);
       const pending = submit(form.slug, { answers: { [ids.name]: "Late" } }).then((r) => r);
-      for (let i = 0; i < 100; i += 1) {
-        const waiting = await side.query<{ n: string }>(
-          `SELECT count(*)::text AS n FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`,
-        );
-        if (Number(waiting.rows[0]?.n ?? "0") > 0) {
-          break;
-        }
-        await delay(50);
-      }
+      // Fails unless the submission's own FOR SHARE statement is blocked by this transaction.
+      await waitUntilBlockedBy(side, "FOR SHARE");
       await side.query(`UPDATE "Form" SET "status" = 'DRAFT' WHERE "id" = $1::uuid`, [form.id]);
       await side.query("COMMIT");
       const response = await pending;

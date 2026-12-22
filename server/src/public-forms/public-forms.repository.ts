@@ -1,4 +1,4 @@
-import type { Prisma, PrismaClient } from "../../generated/prisma/client.js";
+import { Prisma, type PrismaClient } from "../../generated/prisma/client.js";
 import type { PublicField, PublicForm, SubmissionTarget, SubmissionWrite } from "./types.js";
 
 // Prisma access for the public routes. A form that is missing and a form that is not published
@@ -45,10 +45,16 @@ function toPublicField(row: {
 export function createPrismaPublicFormsRepository(prisma: PrismaClient): PublicFormsRepository {
   return {
     async findPublished(slug) {
-      const row = await prisma.form.findFirst({
-        where: { status: "PUBLISHED", formSlug: { slug } },
-        select: { title: true, description: true, fields: { orderBy: { order: "asc" } } },
-      });
+      // Prisma reads the fields in a second query. One snapshot keeps them with the title and the
+      // status they were published under: a concurrent PUT cannot slip an unpublished edit between the two.
+      const row = await prisma.$transaction(
+        (tx) =>
+          tx.form.findFirst({
+            where: { status: "PUBLISHED", formSlug: { slug } },
+            select: { title: true, description: true, fields: { orderBy: { order: "asc" } } },
+          }),
+        { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead },
+      );
       if (row === null) {
         return null;
       }

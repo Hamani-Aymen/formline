@@ -2,6 +2,7 @@ import { z } from "zod";
 import type { AnswerValue } from "../field-snapshot.js";
 import type { FieldType } from "../field-types.js";
 import { ANSWER_LIMITS } from "../limits.js";
+import { isStorableText } from "../text.js";
 
 // Pure answer validation (plan P4). No Express and no Prisma imports. Issues never echo a value.
 
@@ -34,7 +35,7 @@ const TOO_LONG: FieldOutcome = { kind: "invalid", code: "FIELD_TOO_LONG" };
 const emailSchema = z.email();
 
 function text(value: unknown, max: number): FieldOutcome {
-  if (typeof value !== "string") {
+  if (typeof value !== "string" || !isStorableText(value)) {
     return INVALID;
   }
   if (value.trim() === "") {
