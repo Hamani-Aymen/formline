@@ -3,7 +3,7 @@ import { Router, RouterLink } from "@angular/router";
 import { readApiFailure } from "../auth/api-types";
 import { AuthService } from "../auth/auth.service";
 import { GENERIC_MESSAGE } from "../auth/error-messages";
-import { publicFormPath, type FormSummary } from "../forms/form-types";
+import { DRAFT_LINK_NOTE, publicFormPath, type FormSummary } from "../forms/form-types";
 import { FormsApi } from "../forms/forms-api";
 import { formatDateTime } from "../forms/format";
 
@@ -11,6 +11,10 @@ const SMALL_BUTTON =
   "rounded-md border border-neutral-300 px-2.5 py-1 text-xs font-medium text-neutral-700 hover:border-neutral-500 focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-neutral-900 disabled:opacity-50";
 
 type Load = "loading" | "ready" | "failed";
+
+/** How long "Copied" shows. A draft keeps it (and its note) longer so the note can be read. */
+const COPIED_MS = 2000;
+const DRAFT_NOTE_MS = 6000;
 
 @Component({
   selector: "app-dashboard-page",
@@ -121,6 +125,9 @@ type Load = "loading" | "ready" | "failed";
                         }
                       }
                     </div>
+                    @if (copiedId() === form.id && form.status === "DRAFT") {
+                      <p class="w-full text-xs text-neutral-500" role="status" data-testid="draft-link-note">{{ draftNote }}</p>
+                    }
                   </li>
                 }
               </ul>
@@ -138,6 +145,7 @@ export class DashboardPage {
 
   protected readonly smallButton = SMALL_BUTTON;
   protected readonly genericMessage = GENERIC_MESSAGE;
+  protected readonly draftNote = DRAFT_LINK_NOTE;
 
   readonly busy = signal(false);
   readonly error = signal<string | null>(null);
@@ -263,7 +271,7 @@ export class DashboardPage {
         if (this.copiedId() === form.id) {
           this.copiedId.set(null);
         }
-      }, 2000);
+      }, form.status === "DRAFT" ? DRAFT_NOTE_MS : COPIED_MS);
     } catch {
       this.copiedId.set(null);
     }

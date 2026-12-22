@@ -4,7 +4,7 @@ import { TestBed, type ComponentFixture } from "@angular/core/testing";
 import { Router, provideRouter } from "@angular/router";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { authInterceptor } from "../auth/auth.interceptor";
-import type { Form, FormSummary } from "../forms/form-types";
+import { DRAFT_LINK_NOTE, type Form, type FormSummary } from "../forms/form-types";
 import { DashboardPage } from "./dashboard.page";
 
 function summary(overrides: Partial<FormSummary> = {}): FormSummary {
@@ -110,6 +110,81 @@ describe("DashboardPage forms", () => {
     ctrl.expectOne("/api/forms").flush({ forms: [summary({ id: "a" }), summary({ id: "a2", title: "Copy of Customer survey" })] });
     await settle(fixture);
     expect(root(fixture).textContent).toContain("Copy of Customer survey");
+  });
+});
+
+describe("DashboardPage Copy Link", () => {
+  afterEach(() => {
+    vi.useRealTimers();
+    vi.restoreAllMocks();
+  });
+
+  function stubClipboard(): string[] {
+    const written: string[] = [];
+    Object.defineProperty(navigator, "clipboard", {
+      value: {
+        writeText: (text: string): Promise<void> => {
+          written.push(text);
+          return Promise.resolve();
+        },
+      },
+      configurable: true,
+    });
+    return written;
+  }
+
+  async function copy(fixture: ComponentFixture<DashboardPage>, id: string): Promise<void> {
+    const button = Array.from(root(fixture).querySelectorAll<HTMLButtonElement>(`[data-testid="form-${id}"] button`)).find(
+      (candidate) => candidate.textContent?.trim() === "Copy Link",
+    );
+    button?.click();
+    for (let i = 0; i < 5; i += 1) {
+      await Promise.resolve();
+    }
+    fixture.detectChanges();
+  }
+
+  const note = (fixture: ComponentFixture<DashboardPage>, id: string): HTMLElement | null =>
+    root(fixture).querySelector<HTMLElement>(`[data-testid="form-${id}"] [data-testid="draft-link-note"]`);
+
+  it("copies a draft link and says the link works after publishing, on that form only", async () => {
+    const written = stubClipboard();
+    const { fixture } = await open([summary({ id: "a", status: "DRAFT", slug: "draft-one" }), summary({ id: "b", status: "DRAFT", slug: "draft-two" })]);
+    expect(note(fixture, "a")).toBeNull();
+    await copy(fixture, "a");
+    expect(written).toEqual([`${window.location.origin}/f/draft-one`]);
+    expect(note(fixture, "a")?.textContent?.trim()).toBe(DRAFT_LINK_NOTE);
+    expect(note(fixture, "b")).toBeNull();
+    expect(root(fixture).textContent).toContain("Copied");
+  });
+
+  it("gives no note for a published form", async () => {
+    stubClipboard();
+    const { fixture } = await open([summary({ id: "p", status: "PUBLISHED" })]);
+    await copy(fixture, "p");
+    expect(root(fixture).textContent).toContain("Copied");
+    expect(note(fixture, "p")).toBeNull();
+  });
+
+  it("shows Copied for 2 seconds on a published form and keeps the draft note for 6", async () => {
+    stubClipboard();
+    const { fixture } = await open([summary({ id: "p", status: "PUBLISHED" }), summary({ id: "d", status: "DRAFT" })]);
+    vi.useFakeTimers();
+    await copy(fixture, "p");
+    vi.advanceTimersByTime(1999);
+    fixture.detectChanges();
+    expect(root(fixture).textContent).toContain("Copied");
+    vi.advanceTimersByTime(1);
+    fixture.detectChanges();
+    expect(root(fixture).textContent).not.toContain("Copied");
+
+    await copy(fixture, "d");
+    vi.advanceTimersByTime(5999);
+    fixture.detectChanges();
+    expect(note(fixture, "d")).not.toBeNull();
+    vi.advanceTimersByTime(1);
+    fixture.detectChanges();
+    expect(note(fixture, "d")).toBeNull();
   });
 });
 
