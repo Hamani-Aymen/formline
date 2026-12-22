@@ -13,6 +13,8 @@ export interface SubmitProblem {
 
 const ANSWERS_PREFIX = "answers.";
 
+export const FORM_CHANGED_MESSAGE = "This form was changed after you opened it. Reload the page and try again.";
+
 function fieldMessage(code: string): string {
   switch (code) {
     case "FIELD_REQUIRED":
@@ -24,8 +26,11 @@ function fieldMessage(code: string): string {
   }
 }
 
-/** Turns a failed submission into what the page shows. */
-export function describeSubmitFailure(failure: ApiFailure): SubmitProblem {
+/**
+ * Turns a failed submission into what the page shows. `knownFieldIds` are the fields on screen: a
+ * message about any other field would be invisible, so it becomes a message for the whole form.
+ */
+export function describeSubmitFailure(failure: ApiFailure, knownFieldIds: ReadonlySet<string>): SubmitProblem {
   switch (failure.code) {
     case "NOT_FOUND":
       return { unavailable: true, form: null, fields: {} };
@@ -39,11 +44,12 @@ export function describeSubmitFailure(failure: ApiFailure): SubmitProblem {
       const fields: Record<string, string> = {};
       let form: string | null = null;
       for (const issue of failure.fields) {
-        if (issue.path.startsWith(ANSWERS_PREFIX)) {
-          fields[issue.path.slice(ANSWERS_PREFIX.length)] = fieldMessage(issue.code);
+        const id = issue.path.startsWith(ANSWERS_PREFIX) ? issue.path.slice(ANSWERS_PREFIX.length) : null;
+        if (id !== null && knownFieldIds.has(id)) {
+          fields[id] = fieldMessage(issue.code);
         } else {
-          // The only issue without a field is an answer to a field the form no longer has.
-          form = "This form was changed after you opened it. Reload the page and try again.";
+          // An answer to a field the form no longer has, or a problem with a field that is not on this page.
+          form = FORM_CHANGED_MESSAGE;
         }
       }
       return { unavailable: false, form: form ?? (Object.keys(fields).length === 0 ? GENERIC_MESSAGE : null), fields };

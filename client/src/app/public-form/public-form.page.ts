@@ -114,7 +114,7 @@ export class PublicFormPage {
       const message = await this.api.submit(this.slug, answers);
       this.view.set({ kind: "thanks", message });
     } catch (error) {
-      const problem = describeSubmitFailure(readApiFailure(error));
+      const problem = describeSubmitFailure(readApiFailure(error), new Set(this.formView()?.fields.map((field) => field.id) ?? []));
       if (problem.unavailable) {
         this.view.set({ kind: "unavailable" });
       } else {

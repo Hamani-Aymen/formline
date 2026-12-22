@@ -13,6 +13,7 @@ const FORM = {
     { id: "name", type: "SHORT_TEXT", label: "Name", placeholder: null, required: true, options: null },
     { id: "mail", type: "EMAIL", label: "Email", placeholder: null, required: false, options: null },
     { id: "rate", type: "RATING", label: "Rating", placeholder: null, required: false, options: null },
+    { id: "age", type: "NUMBER", label: "Age", placeholder: null, required: false, options: null },
   ],
 };
 
@@ -146,4 +147,79 @@ describe("PublicFormPage", () => {
     await settle(fixture);
     expect(root(fixture).textContent).toContain("Too many submissions. Try again in a minute.");
   });
-});
+
+  it("drops a server message as soon as that field is edited and keeps the others", async () => {
+    const { fixture, ctrl } = await openForm();
+    type(fixture, "#fill-name", "Ada");
+    type(fixture, "#fill-mail", "ada@example.com");
+    submit(fixture);
+    ctrl
+      .expectOne({ method: "POST", url: "/api/public/forms/feedback/submissions" })
+      .flush(
+        {
+          error: {
+            code: "VALIDATION_FAILED",
+            details: {
+              fields: [
+                { path: "answers.mail", code: "FIELD_INVALID" },
+                { path: "answers.name", code: "FIELD_TOO_LONG" },
+              ],
+            },
+          },
+        },
+        { status: 400, statusText: "Bad Request" },
+      );
+    await settle(fixture);
+    expect(root(fixture).textContent).toContain("This answer is not valid.");
+    expect(root(fixture).textContent).toContain("This answer is too long.");
+
+    type(fixture, "#fill-mail", "ada@example.org");
+    fixture.detectChanges();
+    expect(root(fixture).textContent).not.toContain("This answer is not valid.");
+    expect(root(fixture).textContent).toContain("This answer is too long.");
+  });
+
+  it("explains a problem with a field that is not on the page instead of doing nothing", async () => {
+    const { fixture, ctrl } = await openForm();
+    type(fixture, "#fill-name", "Ada");
+    submit(fixture);
+    ctrl
+      .expectOne({ method: "POST", url: "/api/public/forms/feedback/submissions" })
+      .flush(
+        { error: { code: "VALIDATION_FAILED", details: { fields: [{ path: "answers.added-later", code: "FIELD_REQUIRED" }] } } },
+        { status: 400, statusText: "Bad Request" },
+      );
+    await settle(fixture);
+    expect(root(fixture).textContent).toContain("This form was changed after you opened it. Reload the page and try again.");
+  });
+
+  it("disables every control while a submission is in flight", async () => {
+    const { fixture, ctrl } = await openForm();
+    type(fixture, "#fill-name", "Ada");
+    submit(fixture);
+    fixture.detectChanges();
+    const controls = Array.from(root(fixture).querySelectorAll<HTMLInputElement | HTMLButtonElement>("input, textarea, select, button"));
+    expect(controls.length).toBeGreaterThan(5);
+    expect(controls.every((control) => control.disabled)).toBe(true);
+    ctrl
+      .expectOne({ method: "POST", url: "/api/public/forms/feedback/submissions" })
+      .flush({ error: { code: "RATE_LIMITED" } }, { status: 429, statusText: "Too Many Requests" });
+    await settle(fixture);
+    expect(root(fixture).querySelector<HTMLInputElement>("#fill-name")?.disabled).toBe(false);
+  });
+
+  it("reports text typed into a number input instead of dropping the answer", async () => {
+    const { fixture } = await openForm();
+    type(fixture, "#fill-name", "Ada");
+    const age = root(fixture).querySelector<HTMLInputElement>("#fill-age");
+    expect(age).not.toBeNull();
+    if (age !== null) {
+      // The browser reports "" for text such as "12e" and flags it through validity.badInput.
+      Object.defineProperty(age, "validity", { value: { badInput: true } });
+      age.value = "";
+      age.dispatchEvent(new Event("input"));
+    }
+    submit(fixture);
+    fixture.detectChanges();
+    expect(root(fixture).textContent).toContain("Enter a number.");
+  });});

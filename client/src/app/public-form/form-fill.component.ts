@@ -4,6 +4,9 @@ import { checkAnswers, type AnswerValue, type DraftValue, type Drafts, type Publ
 const INPUT_CLASS =
   "w-full rounded-md border border-neutral-300 px-3 py-2 text-base focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-neutral-900";
 
+/** What a number input reports when it holds text that is not a number, such as "12e". The browser hides it as "". */
+const NOT_A_NUMBER = "not a number";
+
 function readValue(event: Event): string {
   const target = event.target;
   if (target instanceof HTMLInputElement || target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement) {
@@ -49,6 +52,7 @@ function readValue(event: Event): string {
                   [id]="'fill-' + field.id"
                   [class]="inputClass"
                   [attr.placeholder]="field.placeholder"
+                  [disabled]="busy()"
                   [attr.aria-invalid]="message ? 'true' : null"
                   [attr.aria-describedby]="message ? 'fill-error-' + field.id : null"
                   (input)="setText(field.id, $event)"
@@ -60,6 +64,7 @@ function readValue(event: Event): string {
                   [id]="'fill-' + field.id"
                   [class]="inputClass"
                   [attr.placeholder]="field.placeholder"
+                  [disabled]="busy()"
                   [attr.aria-invalid]="message ? 'true' : null"
                   [attr.aria-describedby]="message ? 'fill-error-' + field.id : null"
                   (input)="setText(field.id, $event)"
@@ -72,6 +77,7 @@ function readValue(event: Event): string {
                   [id]="'fill-' + field.id"
                   [class]="inputClass"
                   [attr.placeholder]="field.placeholder"
+                  [disabled]="busy()"
                   [attr.aria-invalid]="message ? 'true' : null"
                   [attr.aria-describedby]="message ? 'fill-error-' + field.id : null"
                   (input)="setText(field.id, $event)"
@@ -85,15 +91,17 @@ function readValue(event: Event): string {
                   [id]="'fill-' + field.id"
                   [class]="inputClass"
                   [attr.placeholder]="field.placeholder"
+                  [disabled]="busy()"
                   [attr.aria-invalid]="message ? 'true' : null"
                   [attr.aria-describedby]="message ? 'fill-error-' + field.id : null"
-                  (input)="setText(field.id, $event)"
+                  (input)="setNumber(field.id, $event)"
                 />
               }
               @case ("DROPDOWN") {
                 <select
                   [id]="'fill-' + field.id"
                   [class]="selectClass"
+                  [disabled]="busy()"
                   [attr.aria-invalid]="message ? 'true' : null"
                   [attr.aria-describedby]="message ? 'fill-error-' + field.id : null"
                   (change)="setText(field.id, $event)"
@@ -108,7 +116,7 @@ function readValue(event: Event): string {
                 <div role="radiogroup" [attr.aria-labelledby]="'fill-label-' + field.id" class="space-y-2">
                   @for (option of field.options ?? []; track option) {
                     <label class="flex items-center gap-2 text-base">
-                      <input type="radio" [name]="'fill-' + field.id" [value]="option" (change)="setText(field.id, $event)" />
+                      <input type="radio" [name]="'fill-' + field.id" [value]="option" [disabled]="busy()" (change)="setText(field.id, $event)" />
                       {{ option }}
                     </label>
                   }
@@ -118,7 +126,7 @@ function readValue(event: Event): string {
                 <div role="group" [attr.aria-labelledby]="'fill-label-' + field.id" class="space-y-2">
                   @for (option of field.options ?? []; track option) {
                     <label class="flex items-center gap-2 text-base">
-                      <input type="checkbox" [value]="option" (change)="toggle(field.id, option, $event)" />
+                      <input type="checkbox" [value]="option" [disabled]="busy()" (change)="toggle(field.id, option, $event)" />
                       {{ option }}
                     </label>
                   }
@@ -135,6 +143,7 @@ function readValue(event: Event): string {
                       [class.bg-neutral-900]="draft(field.id) === star"
                       [class.text-white]="draft(field.id) === star"
                       [class.border-neutral-300]="draft(field.id) !== star"
+                      [disabled]="busy()"
                       [attr.aria-checked]="draft(field.id) === star"
                       (click)="setRating(field.id, star)"
                     >
@@ -187,17 +196,27 @@ export class FormFillComponent {
   protected readonly selectClass = `${INPUT_CLASS} bg-white`;
   private readonly drafts = signal<Record<string, DraftValue | undefined>>({});
   private readonly localErrors = signal<Record<string, string>>({});
+  /** Fields edited since the current `serverErrors` arrived: their server message is out of date. */
+  private readonly dismissed = signal<{ source: Readonly<Record<string, string>>; ids: readonly string[] }>({ source: {}, ids: [] });
 
   protected draft(id: string): DraftValue | undefined {
     return this.drafts()[id];
   }
 
   protected messageFor(id: string): string | null {
-    return this.localErrors()[id] ?? this.serverErrors()[id] ?? null;
+    const source = this.serverErrors();
+    const dismissed = this.dismissed();
+    const server = dismissed.source === source && dismissed.ids.includes(id) ? null : (source[id] ?? null);
+    return this.localErrors()[id] ?? server;
   }
 
   protected setText(id: string, event: Event): void {
     this.setDraft(id, readValue(event));
+  }
+
+  protected setNumber(id: string, event: Event): void {
+    const target = event.target;
+    this.setDraft(id, target instanceof HTMLInputElement && target.validity.badInput ? NOT_A_NUMBER : readValue(event));
   }
 
   protected setRating(id: string, value: number): void {
@@ -225,6 +244,8 @@ export class FormFillComponent {
 
   private setDraft(id: string, value: DraftValue): void {
     this.drafts.update((drafts) => ({ ...drafts, [id]: value }));
+    const source = this.serverErrors();
+    this.dismissed.update((current) => ({ source, ids: current.source === source ? [...current.ids, id] : [id] }));
     // An edited field drops its own message; the others stay until the next submit.
     this.localErrors.update((errors) => {
       if (!(id in errors)) {
