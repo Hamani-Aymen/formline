@@ -1,8 +1,8 @@
-import { ChangeDetectionStrategy, Component, OnDestroy, computed, inject, signal } from "@angular/core";
+import { ChangeDetectionStrategy, Component, HostListener, OnDestroy, computed, inject, signal } from "@angular/core";
 import { ActivatedRoute, RouterLink } from "@angular/router";
-import { readApiFailure } from "../auth/api-types";
+import { readApiFailure, type ApiFailure } from "../auth/api-types";
 import { GENERIC_MESSAGE } from "../auth/error-messages";
-import { allowsPlaceholder, isAnswerable, isChoiceType, publicFormPath, type FieldType } from "../forms/form-types";
+import { allowsPlaceholder, isAnswerable, isChoiceType, publicFormPath, type FieldType, type FormStatus } from "../forms/form-types";
 import { FormsApi } from "../forms/forms-api";
 import { FormFillComponent } from "../public-form/form-fill.component";
 import type { PublicField } from "../public-form/answer-checks";
@@ -18,7 +18,7 @@ import {
   toUpdateBody,
   type EditorState,
 } from "./editor-state";
-import { describeProblem, publishProblems } from "./publish-checks";
+import { describeProblem, describeServerIssue, publishProblems } from "./publish-checks";
 import { SaveQueue, type SendResult } from "./save-queue";
 
 export const AUTOSAVE_DELAY_MS = 800;
@@ -37,6 +37,15 @@ export const SAVE_STATUS_TEXT: Readonly<Record<SaveStatus, string>> = {
   "too-large": "Not saved",
   gone: "Not saved",
 };
+
+/** The save states in which the queue is stopped: nothing is sent until the user reloads or retries. */
+const HALTED: ReadonlySet<SaveStatus> = new Set<SaveStatus>(["conflict", "error", "gone"]);
+/** States in which edits are on screen but will not be sent by themselves, so leaving would discard them. */
+const STRANDED: ReadonlySet<SaveStatus> = new Set<SaveStatus>(["blocked", "error", "conflict", "too-large"]);
+/** States in which a closing tab would lose something: stranded edits plus a save that has not finished. */
+const UNFINISHED: ReadonlySet<SaveStatus> = new Set<SaveStatus>([...STRANDED, "unsaved", "saving"]);
+
+export const LEAVE_PROMPT = "Your latest changes are not saved. Leave anyway?";
 
 type Load = { kind: "loading" } | { kind: "missing" } | { kind: "failed" } | { kind: "ready" };
 
@@ -67,16 +76,17 @@ const SMALL_BUTTON =
             <button type="button" [class]="smallButton" [attr.aria-pressed]="previewing()" (click)="previewing.set(!previewing())">
               {{ previewing() ? "Edit" : "Preview" }}
             </button>
-            @if (state().status === "PUBLISHED") {
+            @if (savedStatus() === "PUBLISHED") {
               <button type="button" [class]="smallButton" (click)="copyLink()">{{ copied() ? "Copied" : "Copy public link" }}</button>
               @if (!isCanonical()) {
-                <button type="button" [class]="smallButton" data-testid="unpublish" (click)="unpublish()">Unpublish</button>
+                <button type="button" [class]="smallButton" data-testid="unpublish" [disabled]="halted()" (click)="unpublish()">Unpublish</button>
               }
             } @else {
               <button
                 type="button"
-                class="rounded-md bg-neutral-900 px-3 py-1.5 text-sm font-medium text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900"
+                class="rounded-md bg-neutral-900 px-3 py-1.5 text-sm font-medium text-white focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-neutral-900 disabled:opacity-40"
                 data-testid="publish"
+                [disabled]="halted()"
                 (click)="publish()"
               >
                 Publish
@@ -127,10 +137,21 @@ const SMALL_BUTTON =
           @if (status() === "blocked" && blockedMessages().length > 0) {
             <div role="alert" class="mb-6 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-testid="blocked">
               <p class="font-medium">
-                {{ state().status === "PUBLISHED" ? "These changes are not saved yet. Fix the following to save them:" : "Fix the following to publish:" }}
+                {{ state().status === "PUBLISHED" ? "These changes are not saved yet. Fix the following to save them:" : "This draft is not saved yet. Fix the following to save it:" }}
               </p>
               <ul class="mt-1 list-disc pl-5">
                 @for (message of blockedMessages(); track $index) {
+                  <li>{{ message }}</li>
+                }
+              </ul>
+            </div>
+          }
+
+          @if (publishProblemMessages().length > 0) {
+            <div role="alert" class="mb-6 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-testid="publish-problems">
+              <p class="font-medium">Fix the following to publish:</p>
+              <ul class="mt-1 list-disc pl-5">
+                @for (message of publishProblemMessages(); track $index) {
                   <li>{{ message }}</li>
                 }
               </ul>
@@ -302,6 +323,10 @@ export class BuilderPage implements OnDestroy {
     updatedAt: "",
     fields: [],
   });
+  /** The status the server last confirmed. The header follows this, not the edit that is still pending. */
+  protected readonly savedStatus = signal<FormStatus>("DRAFT");
+  /** Set when Publish was refused; the list then follows the edits until the form is published. */
+  private readonly publishAttempted = signal(false);
   protected readonly slug = signal("");
   protected readonly isCanonical = signal(false);
   protected readonly status = signal<SaveStatus>("saved");
@@ -312,6 +337,10 @@ export class BuilderPage implements OnDestroy {
   protected readonly menuOpen = signal(false);
   protected readonly menuInput = signal("");
 
+  protected readonly halted = computed(() => HALTED.has(this.status()));
+  protected readonly publishProblemMessages = computed(() =>
+    this.publishAttempted() && this.savedStatus() === "DRAFT" ? this.currentProblems() : [],
+  );
   protected readonly statusText = computed(() => SAVE_STATUS_TEXT[this.status()]);
   protected readonly atFieldLimit = computed(() => this.state().fields.length >= MAX_FIELDS);
   protected readonly menuResults = computed(() => {
@@ -345,6 +374,18 @@ export class BuilderPage implements OnDestroy {
     }
   }
 
+  /** True when leaving the page would discard edits that nothing is going to send. */
+  hasStrandedEdits(): boolean {
+    return STRANDED.has(this.status());
+  }
+
+  @HostListener("window:beforeunload", ["$event"])
+  protected warnBeforeUnload(event: BeforeUnloadEvent): void {
+    if (UNFINISHED.has(this.status())) {
+      event.preventDefault();
+    }
+  }
+
   protected typeLabel(type: FieldType): string {
     return blockLabel(type);
   }
@@ -370,6 +411,8 @@ export class BuilderPage implements OnDestroy {
       this.state.set(fromForm(form));
       this.slug.set(form.slug);
       this.isCanonical.set(form.isCanonical);
+      this.savedStatus.set(form.status);
+      this.publishAttempted.set(false);
       this.status.set("saved");
       this.blockedMessages.set([]);
       this.load.set({ kind: "ready" });
@@ -391,8 +434,7 @@ export class BuilderPage implements OnDestroy {
     this.version += 1;
     // After a conflict, a missing form or a failed save the queue is halted, so these states stay
     // on screen (with the local edits visible) until the user reloads or retries.
-    const current = this.status();
-    if (current === "conflict" || current === "gone" || current === "error") {
+    if (this.halted()) {
       return;
     }
     this.status.set("unsaved");
@@ -506,10 +548,12 @@ export class BuilderPage implements OnDestroy {
   // ---- Publishing ----------------------------------------------------------------------------
 
   protected publish(): void {
-    const problems = this.currentProblems();
-    if (problems.length > 0) {
-      this.blockedMessages.set(problems);
-      this.status.set("blocked");
+    // A halted queue cannot send anything; changing the status now would only make the screen untrue.
+    if (this.halted()) {
+      return;
+    }
+    if (this.currentProblems().length > 0) {
+      this.publishAttempted.set(true);
       return;
     }
     this.edit((state) => ({ ...state, status: "PUBLISHED" }));
@@ -517,7 +561,7 @@ export class BuilderPage implements OnDestroy {
   }
 
   protected unpublish(): void {
-    if (this.isCanonical()) {
+    if (this.isCanonical() || this.halted()) {
       return;
     }
     this.edit((state) => ({ ...state, status: "DRAFT" }));
@@ -598,15 +642,26 @@ export class BuilderPage implements OnDestroy {
     try {
       const saved = await this.api.save(this.id, toUpdateBody(sent));
       this.state.update((current) => mergeSaved(current, sentKeys, saved));
+      this.savedStatus.set(saved.status);
+      if (saved.status === "PUBLISHED") {
+        this.publishAttempted.set(false);
+      }
       this.status.set(this.version === sentVersion ? "saved" : "unsaved");
       return "ok";
     } catch (error) {
-      return this.handleSaveFailure(readApiFailure(error).code);
+      return this.handleSaveFailure(readApiFailure(error));
     }
   }
 
-  private handleSaveFailure(code: string): SendResult {
-    switch (code) {
+  private handleSaveFailure(failure: ApiFailure): SendResult {
+    switch (failure.code) {
+      case "VALIDATION_FAILED": {
+        // Not a halt: the next edit that fixes the listed problems saves everything.
+        const messages = failure.fields.map(describeServerIssue);
+        this.blockedMessages.set(messages.length > 0 ? messages : [GENERIC_MESSAGE]);
+        this.status.set("blocked");
+        return "ok";
+      }
       case "FORM_CONFLICT":
         this.status.set("conflict");
         return "halt";

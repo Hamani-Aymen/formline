@@ -6,6 +6,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authInterceptor } from "../auth/auth.interceptor";
 import type { Form } from "../forms/form-types";
 import { AUTOSAVE_DELAY_MS, BuilderPage } from "./builder.page";
+import { leaveBuilderGuard } from "./leave.guard";
 
 function form(overrides: Partial<Form> = {}): Form {
   return {
@@ -209,9 +210,53 @@ describe("BuilderPage", () => {
     const { fixture, ctrl } = await open(form({ fields: [] }));
     query(fixture, '[data-testid="publish"]').click();
     fixture.detectChanges();
-    expect(query(fixture, '[data-testid="blocked"]').textContent).toContain("Add at least one block.");
-    expect(status(fixture)).toBe("Not saved");
+    expect(query(fixture, '[data-testid="publish-problems"]').textContent).toContain("Add at least one block.");
+    expect(status(fixture)).toBe("Saved");
     ctrl.expectNone("/api/forms/f1");
+  });
+
+  it("keeps the publish problems on screen while editing and updates them as they are fixed", async () => {
+    const { fixture } = await open(form({ fields: [{ id: "a", type: "SHORT_TEXT", label: "", placeholder: null, required: false, options: null, order: 0 }] }));
+    query(fixture, '[data-testid="publish"]').click();
+    fixture.detectChanges();
+    expect(query(fixture, '[data-testid="publish-problems"]').textContent).toContain("Block 1: add a label.");
+
+    typeInto(fixture, "#form-description", "Typing elsewhere");
+    expect(query(fixture, '[data-testid="publish-problems"]').textContent).toContain("Block 1: add a label.");
+
+    typeInto(fixture, '[aria-label="Label of block 1"]', "Name");
+    expect(root(fixture).querySelector('[data-testid="publish-problems"]')).toBeNull();
+  });
+
+  it("shows a draft with a blank title as not saved, not as something to publish", async () => {
+    const { fixture } = await open(form());
+    typeInto(fixture, "#form-title", "");
+    await advance(AUTOSAVE_DELAY_MS);
+    fixture.detectChanges();
+    const text = query(fixture, '[data-testid="blocked"]').textContent ?? "";
+    expect(text).toContain("This draft is not saved yet.");
+    expect(text).not.toContain("to publish");
+  });
+
+  it("shows the server reasons when a save is refused with 400", async () => {
+    const { fixture, ctrl } = await open(form());
+    typeInto(fixture, "#form-title", "Edited");
+    await advance(AUTOSAVE_DELAY_MS);
+    expectSave(ctrl).flush(
+      {
+        error: {
+          code: "VALIDATION_FAILED",
+          details: { fields: [{ path: "fields.0.label", code: "FIELD_REQUIRED" }, { path: "fields.1.options.2", code: "FIELD_DUPLICATE" }] },
+        },
+      },
+      { status: 400, statusText: "Bad Request" },
+    );
+    await flushMicrotasks();
+    fixture.detectChanges();
+    const text = query(fixture, '[data-testid="blocked"]').textContent ?? "";
+    expect(text).toContain("Block 1: add a label.");
+    expect(text).toContain("Block 2: an option is repeated.");
+    expect(root(fixture).querySelector('[data-testid="retry"]')).toBeNull();
   });
 
   it("publishes a valid form with one immediate save", async () => {
@@ -226,6 +271,88 @@ describe("BuilderPage", () => {
     fixture.detectChanges();
     expect(root(fixture).textContent).toContain("Copy public link");
     expect(query(fixture, '[data-testid="unpublish"]')).toBeTruthy();
+  });
+
+  it("shows a form as published only after the server confirmed it", async () => {
+    const { fixture, ctrl } = await open(form());
+    query(fixture, '[data-testid="publish"]').click();
+    await flushMicrotasks();
+    fixture.detectChanges();
+    const request = expectSave(ctrl);
+    expect(root(fixture).textContent).not.toContain("Copy public link");
+    request.flush({ error: { code: "INTERNAL_ERROR" } }, { status: 500, statusText: "Server Error" });
+    await flushMicrotasks();
+    fixture.detectChanges();
+    expect(root(fixture).textContent).not.toContain("Copy public link");
+    expect(query<HTMLButtonElement>(fixture, '[data-testid="publish"]').disabled).toBe(true);
+  });
+
+  it("keeps Unpublish and the link while an unpublish is not confirmed", async () => {
+    const { fixture, ctrl } = await open(form({ status: "PUBLISHED" }));
+    query(fixture, '[data-testid="unpublish"]').click();
+    await flushMicrotasks();
+    expectSave(ctrl).error(new ProgressEvent("error"));
+    await flushMicrotasks();
+    fixture.detectChanges();
+    expect(root(fixture).textContent).toContain("Copy public link");
+    expect(query<HTMLButtonElement>(fixture, '[data-testid="unpublish"]').disabled).toBe(true);
+  });
+
+  it("ignores Publish while the save is in a conflict and keeps the conflict banner and its Reload", async () => {
+    const { fixture, ctrl } = await open(form({ fields: [] }));
+    typeInto(fixture, "#form-title", "Edit");
+    await advance(AUTOSAVE_DELAY_MS);
+    expectSave(ctrl).flush({ error: { code: "FORM_CONFLICT" } }, { status: 409, statusText: "Conflict" });
+    await flushMicrotasks();
+    fixture.detectChanges();
+
+    query(fixture, '[data-testid="publish"]').click();
+    fixture.detectChanges();
+    expect(query<HTMLButtonElement>(fixture, '[data-testid="publish"]').disabled).toBe(true);
+    expect(root(fixture).querySelector('[data-testid="publish-problems"]')).toBeNull();
+    expect(query(fixture, '[data-testid="reload"]')).toBeTruthy();
+    expect(status(fixture)).toBe("Not saved");
+    ctrl.expectNone("/api/forms/f1");
+  });
+
+  it("knows when leaving would discard edits that nothing will send", async () => {
+    const { fixture, ctrl } = await open(form());
+    const page = fixture.componentInstance;
+    expect(page.hasStrandedEdits()).toBe(false);
+    const prompt = vi.spyOn(window, "confirm");
+    prompt.mockReturnValue(false);
+    const leave = (): boolean | unknown =>
+      TestBed.runInInjectionContext(() => leaveBuilderGuard(page, {} as never, {} as never, {} as never));
+
+    typeInto(fixture, "#form-title", "Edit");
+    expect(page.hasStrandedEdits()).toBe(false);
+    expect(leave()).toBe(true);
+
+    await advance(AUTOSAVE_DELAY_MS);
+    expectSave(ctrl).error(new ProgressEvent("error"));
+    await flushMicrotasks();
+    expect(page.hasStrandedEdits()).toBe(true);
+    expect(leave()).toBe(false);
+    expect(prompt).toHaveBeenCalledTimes(1);
+    prompt.mockReturnValue(true);
+    expect(leave()).toBe(true);
+    prompt.mockRestore();
+  });
+
+  it("warns before the tab closes while a change is unsaved, and not when everything is saved", async () => {
+    const { fixture, ctrl } = await open(form());
+    const closing = (): Event => {
+      const event = new Event("beforeunload", { cancelable: true });
+      window.dispatchEvent(event);
+      return event;
+    };
+    expect(closing().defaultPrevented).toBe(false);
+    typeInto(fixture, "#form-title", "Edit");
+    expect(closing().defaultPrevented).toBe(true);
+    await advance(AUTOSAVE_DELAY_MS);
+    expectSave(ctrl).flush({ form: savedForm(form({ title: "Edit" })) });
+    await flushMicrotasks();
+    expect(closing().defaultPrevented).toBe(false);
   });
 
   it("keeps an invalid edit on a published form local, with an explanation, and saves once it is fixed", async () => {

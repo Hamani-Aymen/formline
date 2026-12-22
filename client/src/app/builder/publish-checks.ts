@@ -121,3 +121,32 @@ export function describeProblem(problem: PublishProblem): string {
     }
   }
 }
+
+const FIELD_PATH = /^fields\.(\d+)(?:\.([a-zA-Z]+))?(?:\.\d+)?$/u;
+
+/** Explains one issue from a `400 VALIDATION_FAILED` answer to a save, in the same words as the local checks. */
+export function describeServerIssue(issue: { path: string; code: string }): string {
+  if (issue.code === "FORM_EMPTY") {
+    return describeProblem({ code: "FORM_EMPTY", fieldIndex: null });
+  }
+  if (issue.code === "FORM_TOO_LARGE") {
+    return describeProblem({ code: "FORM_TOO_LARGE", fieldIndex: null });
+  }
+  const match = FIELD_PATH.exec(issue.path);
+  const index = match?.[1];
+  if (match === null || index === undefined) {
+    return "This form could not be saved. Check the title, the description and the blocks.";
+  }
+  const fieldIndex = Number(index);
+  const part = match[2];
+  if (part === "label" && issue.code === "FIELD_REQUIRED") {
+    return describeProblem({ code: "LABEL_REQUIRED", fieldIndex });
+  }
+  if (part === "options" && issue.code === "FIELD_DUPLICATE") {
+    return describeProblem({ code: "OPTION_DUPLICATE", fieldIndex });
+  }
+  if (part === "options" && issue.code === "FIELD_REQUIRED") {
+    return describeProblem({ code: issue.path.split(".").length > 3 ? "OPTION_BLANK" : "OPTIONS_REQUIRED", fieldIndex });
+  }
+  return `Block ${fieldIndex + 1}: check the ${part ?? "block"}.`;
+}
