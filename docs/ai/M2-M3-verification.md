@@ -52,8 +52,6 @@ problems. Body shape errors (strict schema, wrong types) are still a 400 before 
 Checked and not a defect: the client does not filter field issue codes (`readApiFailure` keeps any
 code; `api-types.spec.ts`). `FIELD_ISSUE_CODES` is the M1 auth contract list only.
 
-Open and awaiting owner decisions: see the final report of the review round.
-
 ## Review round 4 (owner decisions, implemented and tested)
 
 | Decision | What changed | Tests |
@@ -81,21 +79,20 @@ Open and awaiting owner decisions: see the final report of the review round.
 | F-77 unsafe-number message | Confirmed (a safe-looking number was told "Enter a number."). Wording approved by the owner. | A whole number that fails `Number.isSafeInteger` shows "This whole number is too large. Enter a smaller whole number."; text that is not a finite number keeps "Enter a number." (client only; the server code is `FIELD_INVALID` either way). | `answer-checks.spec.ts`: typed and numeric unsafe values get the new message; `twelve`, `1,5`, `12abc`, `Infinity`, `NaN`, `1e999` keep the old one. |
 
 Expected peak memory per export, an estimate and not measured: one parsed batch (up to about 4 MiB of JSON text, so roughly 10 to 20 MiB as objects; a single row can be about 3.5 MiB of text) plus the output so far (at most 25 MiB), about 50 MiB worst case. Concurrent exports add up, each holds a database connection for up to 60 seconds, and there is no per-user limit on them.
+
+## Later checks (2026-12-22)
+
+- CI on `develop` (`23d5d0b`, run `51110683569`) and on `main` (`3e0fb41`, run `51111465982`) passed every step after Milestones 2 and 3 were merged: typecheck, lint, the fresh-database seed test, server and client tests, server and client builds, the Docker image build, `npm audit` and gitleaks.
+- A live smoke test on https://formline-2fz9.onrender.com went through demo login, the dashboard, the canonical public form `/f/product-feedback-survey`, creating a form, autosave, publish, a public submission, the responses table, the CSV export download and its contents, and deleting the form.
+
 ## Not verified
 
 - Per-IP rate limits behind Render's proxy (L12): only tested with the in-memory limiter locally.
-- Docker image build and a manual end-to-end walk through the browser: not run.
 - Idempotent submit is not claimed (P15): a retried POST can create a second response.
 - A 429 on a large public body may reset the connection because the body is not read first.
 - CSV is built in memory up to the 25 MiB cap; a form past the cap cannot be exported at all (no streaming). The column query still scans every stored snapshot before the cap is checked.
 - Opening the CSV in Excel, LibreOffice or Google Sheets: not tried. The formula and semicolon handling is tested on the file text only.
 - Session-ended state: tested with the Angular test harness only, not with a real expired cookie in a browser.
-- The CSV download button: the browser download itself (file name, blob URL lifetime) was not tried in a real browser.
-- Open, low risk, not addressed in this round: a duplicate-title read race, the policy for malformed history in stored snapshots, email parity, no per-user form cap, the stale status table in `README.md`, the Render proxy IP for the rate limiter, and a real-browser check of the leave warning.
+- The CSV download button: the live smoke test downloaded the export and checked its contents. The blob URL lifetime (revoked after 30 s) was not measured in a browser.
+- Open, low risk, not addressed in this round: a duplicate-title read race, the policy for malformed history in stored snapshots, email parity, no per-user form cap, the Render proxy IP for the rate limiter, and a real-browser check of the leave warning.
 - Visual design of the builder, dashboard, public form and responses pages: not reviewed in a browser.
-
-## Copy awaiting owner confirmation
-
-"This form is not available.", the session-ended message and its notes ("You are still signed out.", "Cannot reach the server. Try again in a moment.", "A different account is signed in now. Sign in with the account that owns this form, then try again."), "This form has too many responses to export as one file." (the server message reused on the Responses page), the builder status and error messages, the UTC date format,
-block hints, a choice block starting with one empty option, and the "Required" and
-"Thank-you message" labels.

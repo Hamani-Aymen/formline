@@ -360,4 +360,4 @@ Module 3 failure statuses:
 
 ## 11. Milestone 1 verification
 
-See [docs/ai/M1-verification.md](docs/ai/M1-verification.md). Actual results and PASS/FAIL stay empty until the owner runs the checks.
+See [docs/ai/M1-verification.md](docs/ai/M1-verification.md), which records the results of the Milestone 1 checks.

@@ -1,6 +1,6 @@
 # Milestone 1 close-out and first deploy plan (Branch 1)
 
-**Status:** revised draft for owner approval. Approving this plan does not authorize any commit, merge, deploy or production database command. Each is a separate owner action (section 8).
+**Status:** executed; Milestone 1 was deployed to Render on 2026-12-22 (see the live checks in [`M1-verification.md`](M1-verification.md)).
 
 **Classification:** non-trivial (touches deployment, the production database and `render.yaml`).
 
@@ -209,6 +209,6 @@ The README gets the live URL and credentials only after L1 to L10 pass; L11 and 
 - Whether a Blueprint creation succeeds when the workspace already has a free database (section 3).
 - The exit code of `prisma migrate status` on a fresh database at Prisma 7.10.1 (the plan treats it as non-authoritative either way).
 
-## 10. Branch 2 (separate, not started)
+## 10. Branch 2 (Milestones 2 and 3, implemented later)
 
 One combined Milestone 2 plus 3 plan: forms API, builder, public form and submission, responses table, CSV export, dashboard. First step is checking that the schema already in `server/prisma/schema.prisma` and the existing migration need no change. No `src/` work starts until that plan is approved. Each merge to `main` is followed by a manual deploy (section 7).
