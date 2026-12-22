@@ -241,3 +241,108 @@ describe("GET /api/forms/:id/submissions/export.csv", () => {
     expect(csvLines(response.text)).toHaveLength(1 + 30 + 1);
   });
 });
+
+describe("CSV export contract", () => {
+  it("quotes a field with a semicolon and neutralizes a formula after leading spaces or a BOM", async () => {
+    const form = await startForm([textField("Note")]);
+    const id = form.fields[0]?.id ?? "";
+    await submitAnswers(form, { [id]: "x;=1+1" });
+    await submitAnswers(form, { [id]: "  =HYPERLINK(1)" });
+    await submitAnswers(form, { [id]: "\uFEFF+1" });
+    const response = await api.get(`/api/forms/${form.id}/submissions/export.csv`, owner);
+    const cells = csvLines(response.text)
+      .slice(1, 4)
+      .map((line) => line.slice(line.indexOf(",") + 1));
+    expect(cells).toEqual(["'\uFEFF+1", "'  =HYPERLINK(1)", '"x;=1+1"']);
+  });
+
+  it("keeps an older text answer in its own column after the field became a NUMBER", async () => {
+    const form = await startForm([textField("Age")]);
+    const id = form.fields[0]?.id ?? "";
+    await submitAnswers(form, { [id]: "forty" });
+    const retyped = await saveForm(api, owner, form, { fields: [{ id, type: "NUMBER", label: "Age", required: false }] });
+    await submitAnswers(retyped, { [id]: 41 });
+
+    const list = await api.get(listPath(form), owner);
+    expect(list.body.columns).toEqual([
+      { header: "Age", type: "NUMBER" },
+      { header: "Age (2)", type: "SHORT_TEXT" },
+    ]);
+    expect((list.body.rows as { values: unknown[] }[]).map((row) => row.values)).toEqual([[41, null], [null, "forty"]]);
+
+    const exported = await api.get(`/api/forms/${form.id}/submissions/export.csv`, owner);
+    const lines = csvLines(exported.text);
+    expect(lines[0]).toBe("Submitted at,Age,Age (2)");
+    expect(lines[1]).toMatch(/Z,41,$/u);
+    expect(lines[2]).toMatch(/Z,,forty$/u);
+  });
+
+  it("reads more than one database batch and keeps every row, newest first", async () => {
+    const form = await startForm([textField("Name")]);
+    const id = form.fields[0]?.id ?? "";
+    await submitAnswers(form, { [id]: "seed" });
+    await prisma.$executeRaw`
+      INSERT INTO "Submission" ("id", "formId", "answers", "fieldsSnapshot", "submittedAt")
+      SELECT gen_random_uuid(), s."formId", s."answers", s."fieldsSnapshot", s."submittedAt" + (g || ' seconds')::interval
+      FROM "Submission" s, generate_series(1, 1100) AS g
+      WHERE s."formId" = ${form.id}::uuid`;
+    const response = await api.get(`/api/forms/${form.id}/submissions/export.csv`, owner);
+    expect(response.status).toBe(200);
+    const lines = csvLines(response.text);
+    expect(lines).toHaveLength(1 + 1101 + 1);
+    const times = lines.slice(1, 1102).map((line) => line.slice(0, 24));
+    expect(times).toEqual([...times].sort().reverse());
+    expect(new Set(times).size).toBe(1101);
+  });
+});
+
+describe("CSV export size cap", () => {
+  async function exportWith(limit: number | undefined, form: SavedForm): Promise<{ status: number; body: unknown; text: string }> {
+    const capped = createApp(prisma, env, {
+      dummyHash: "unused-dummy-hash",
+      publicRateLimits: { getLimit: 100_000, postLimit: 100_000 },
+      ...(limit === undefined ? {} : { exportLimitBytes: limit }),
+    });
+    const response = await apiClient(capped, env).get(`/api/forms/${form.id}/submissions/export.csv`, owner);
+    return { status: response.status, body: response.body, text: response.text };
+  }
+
+  it("answers 413 EXPORT_TOO_LARGE with the error envelope and no file, and allows exactly the limit", async () => {
+    const form = await startForm([textField("Name")]);
+    const id = form.fields[0]?.id ?? "";
+    for (let i = 0; i < 5; i += 1) {
+      await submitAnswers(form, { [id]: `răspuns ${i} ✓` });
+    }
+    const whole = await exportWith(undefined, form);
+    expect(whole.status).toBe(200);
+    const size = Buffer.byteLength(whole.text, "utf8");
+
+    const exact = await exportWith(size, form);
+    expect(exact.status).toBe(200);
+    expect(exact.text).toBe(whole.text);
+
+    const over = await exportWith(size - 1, form);
+    expect(over.status).toBe(413);
+    expect(over.body).toEqual({
+      error: { code: "EXPORT_TOO_LARGE", message: "This form has too many responses to export as one file." },
+    });
+    expect(over.text).not.toContain("Submitted at");
+  });
+
+  it("counts bytes, not characters", async () => {
+    const form = await startForm([textField("Name")]);
+    const id = form.fields[0]?.id ?? "";
+    await submitAnswers(form, { [id]: "ééééééééé" });
+    const whole = await exportWith(undefined, form);
+    const bytes = Buffer.byteLength(whole.text, "utf8");
+    expect(bytes).toBeGreaterThan(whole.text.length);
+    expect((await exportWith(bytes - 1, form)).status).toBe(413);
+  });
+
+  it("still answers 404 first for another user's form, even over the limit", async () => {
+    const form = await startForm([textField("Name")]);
+    const capped = createApp(prisma, env, { dummyHash: "unused-dummy-hash", exportLimitBytes: 1 });
+    const response = await apiClient(capped, env).get(`/api/forms/${form.id}/submissions/export.csv`, stranger);
+    expect(response.status).toBe(404);
+  });
+});

@@ -70,6 +70,8 @@ export function createResponsesRouter(deps: ResponsesRouterDeps): Router {
         res.setHeader("Content-Disposition", `attachment; filename="${result.fileName}"`);
         res.status(200).send(result.csv);
         return;
+      case "too-large":
+        throw new ApiError(413, "EXPORT_TOO_LARGE");
       case "not-found":
         throw new ApiError(404, "NOT_FOUND");
       default:

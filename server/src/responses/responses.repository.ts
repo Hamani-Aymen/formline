@@ -11,7 +11,7 @@ import type { CurrentField, SnapshotColumn, StoredSubmission } from "./columns.j
 export interface ResponsesOverview {
   slug: string;
   currentFields: CurrentField[];
-  /** `(fieldId, label)` pairs from every stored submission, ordered by first appearance. */
+  /** `(fieldId, label, type)` triples from every stored submission, ordered by first appearance. */
   snapshotColumns: SnapshotColumn[];
   total: number;
   lastSubmittedAt: Date | null;
@@ -23,11 +23,22 @@ export interface ResponsesSnapshot {
   submissions: StoredSubmission[];
 }
 
+/** What an export reads: the overview, then the submissions in bounded batches. */
+export interface ExportRead {
+  overview: ResponsesOverview;
+  /** At most `EXPORT_BATCH` submissions per batch, newest first by `submittedAt`, then `id`. Stopping early stops the reads. */
+  batches: AsyncGenerator<StoredSubmission[], void>;
+}
+
 export interface ResponsesRepository {
   /** One page, newest first by `submittedAt`, then `id`. */
   page(userId: string, formId: string, skip: number, take: number): Promise<ResponsesSnapshot | null>;
-  /** Every submission, same order. */
-  all(userId: string, formId: string): Promise<ResponsesSnapshot | null>;
+  /**
+   * Runs `consume` against one database snapshot of the form: the overview and every batch come
+   * from the same REPEATABLE READ transaction, which stays open until `consume` settles. `null`
+   * when the form is missing or is not the owner's.
+   */
+  readForExport<T>(userId: string, formId: string, consume: (read: ExportRead) => Promise<T>): Promise<T | null>;
 }
 
 interface SnapshotColumnRow {
@@ -40,7 +51,7 @@ function isFieldType(value: string): value is FieldType {
   return FIELD_TYPES.some((type) => type === value);
 }
 
-const EXPORT_BATCH = 500;
+export const EXPORT_BATCH = 500;
 /** An export reads every row, so its transaction gets more than the 5 seconds Prisma allows by default. */
 const READ_TRANSACTION = { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 60_000 } as const;
 type Tx = Prisma.TransactionClient;
@@ -68,10 +79,10 @@ export function createPrismaResponsesRepository(prisma: PrismaClient): Responses
     }
     const aggregate = await tx.submission.aggregate({ where: { formId }, _count: { _all: true }, _max: { submittedAt: true } });
     const pairs =
-      // The first appearance of each (fieldId, label): earliest submission, then snapshot position.
+      // The first appearance of each (fieldId, label, type): earliest submission, then snapshot position.
       await tx.$queryRaw<SnapshotColumnRow[]>`
         SELECT "fieldId", "label", "type" FROM (
-          SELECT DISTINCT ON (e.elem->>'id', e.elem->>'label')
+          SELECT DISTINCT ON (e.elem->>'id', e.elem->>'label', e.elem->>'type')
             e.elem->>'id' AS "fieldId",
             e.elem->>'label' AS "label",
             e.elem->>'type' AS "type",
@@ -86,7 +97,7 @@ export function createPrismaResponsesRepository(prisma: PrismaClient): Responses
             AND e.elem->>'type' <> 'HEADING'
             AND e.elem->>'id' IS NOT NULL
             AND e.elem->>'label' IS NOT NULL
-          ORDER BY e.elem->>'id', e.elem->>'label', s."submittedAt" ASC, s."id" ASC, e.pos ASC
+          ORDER BY e.elem->>'id', e.elem->>'label', e.elem->>'type', s."submittedAt" ASC, s."id" ASC, e.pos ASC
         ) first_seen
         ORDER BY "at" ASC, "submissionId" ASC, "pos" ASC`;
     const snapshotColumns = pairs.flatMap((pair) =>
@@ -101,8 +112,7 @@ export function createPrismaResponsesRepository(prisma: PrismaClient): Responses
     };
   }
 
-  async function readAll(tx: Tx, formId: string): Promise<StoredSubmission[]> {
-    const stored: StoredSubmission[] = [];
+  async function* readBatches(tx: Tx, formId: string): AsyncGenerator<StoredSubmission[], void> {
     let cursor: { id: string } | undefined;
     for (;;) {
       const rows = await tx.submission.findMany({
@@ -111,10 +121,13 @@ export function createPrismaResponsesRepository(prisma: PrismaClient): Responses
         take: EXPORT_BATCH,
         ...(cursor === undefined ? {} : { cursor, skip: 1 }),
       });
-      stored.push(...rows.map(toStored));
       const last = rows.at(-1);
-      if (last === undefined || rows.length < EXPORT_BATCH) {
-        return stored;
+      if (last === undefined) {
+        return;
+      }
+      yield rows.map(toStored);
+      if (rows.length < EXPORT_BATCH) {
+        return;
       }
       cursor = { id: last.id };
     }
@@ -136,10 +149,10 @@ export function createPrismaResponsesRepository(prisma: PrismaClient): Responses
         return { overview: seen, submissions: rows.map(toStored) };
       }, READ_TRANSACTION),
 
-    all: (userId, formId) =>
-      prisma.$transaction(async (tx): Promise<ResponsesSnapshot | null> => {
+    readForExport: (userId, formId, consume) =>
+      prisma.$transaction(async (tx) => {
         const seen = await overview(tx, userId, formId);
-        return seen === null ? null : { overview: seen, submissions: await readAll(tx, formId) };
+        return seen === null ? null : consume({ overview: seen, batches: readBatches(tx, formId) });
       }, READ_TRANSACTION),
   };
 }

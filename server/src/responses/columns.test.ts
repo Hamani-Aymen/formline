@@ -94,6 +94,26 @@ describe("buildRow", () => {
     expect(buildRow(columns, fresh).values).toEqual(["Bo", null]);
   });
 
+  it("keeps an older text answer in its own column after the field became a NUMBER with the same label", () => {
+    const typed = buildColumns(
+      [{ id: "a", type: "NUMBER", label: "Age" }],
+      [{ fieldId: "a", label: "Age", type: "SHORT_TEXT" }],
+    );
+    expect(typed.map((column) => [column.fieldId, column.snapshotLabel, column.type, column.header])).toEqual([
+      ["a", "Age", "NUMBER", "Age"],
+      ["a", "Age", "SHORT_TEXT", "Age (2)"],
+    ]);
+    const old: StoredSubmission = { id: "1", submittedAt: new Date(0), answers: { a: "forty" }, snapshot: [snapshot("a", "Age")] };
+    const fresh: StoredSubmission = {
+      id: "2",
+      submittedAt: new Date(1),
+      answers: { a: 41 },
+      snapshot: [{ ...snapshot("a", "Age"), type: "NUMBER" }],
+    };
+    expect(buildRow(typed, old).values).toEqual([null, "forty"]);
+    expect(buildRow(typed, fresh).values).toEqual([41, null]);
+  });
+
   it("leaves a missing answer empty", () => {
     const none: StoredSubmission = { id: "3", submittedAt: new Date(2), answers: {}, snapshot: [snapshot("a", "Full name")] };
     expect(buildRow(columns, none).values).toEqual([null, null]);

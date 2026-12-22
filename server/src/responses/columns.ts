@@ -11,7 +11,7 @@ export interface CurrentField {
   label: string;
 }
 
-/** A `(fieldId, label)` pair that appears in stored submissions; the list arrives in first-seen order. */
+/** A `(fieldId, label, type)` triple that appears in stored submissions; the list arrives in first-seen order. */
 export interface SnapshotColumn {
   fieldId: string;
   label: string;
@@ -20,7 +20,7 @@ export interface SnapshotColumn {
 
 export interface ResponseColumn {
   fieldId: string;
-  /** The label the answers were given under. A renamed field is a second column. */
+  /** The label the answers were given under. A renamed field is a second column; so is a field whose type changed. */
   snapshotLabel: string;
   /** The label to show: the snapshot label, with ` (2)`, ` (3)` for a header that repeats. */
   header: string;
@@ -43,8 +43,8 @@ export interface ResponseRow {
 }
 
 /**
- * Column identity is `(fieldId, snapshot label)`. Current fields come first in their current
- * order. Pairs that exist only in older submissions follow, in the order they first appeared
+ * Column identity is `(fieldId, snapshot label, type)`. Current fields come first in their current
+ * order. Triples that exist only in older submissions follow, in the order they first appeared
  * (`historical` is already ordered by earliest submission, then snapshot position). Headings have
  * no column.
  *
@@ -63,7 +63,7 @@ export function buildColumns(
     if (type === "HEADING") {
       return;
     }
-    const identity = JSON.stringify([fieldId, label]);
+    const identity = JSON.stringify([fieldId, label, type]);
     if (seen.has(identity)) {
       return;
     }
@@ -95,10 +95,10 @@ export function buildColumns(
   });
 }
 
-/** One cell per column: the answer, if this submission was made under that exact `(fieldId, label)`. */
+/** One cell per column: the answer, if this submission was made under that exact `(fieldId, label, type)`. */
 export function buildRow(columns: readonly ResponseColumn[], submission: StoredSubmission): ResponseRow {
   const values = columns.map((column): CellValue => {
-    const stored = submission.snapshot.find((field) => field.id === column.fieldId && field.label === column.snapshotLabel);
+    const stored = submission.snapshot.find((field) => field.id === column.fieldId && field.label === column.snapshotLabel && field.type === column.type);
     if (stored === undefined) {
       return null;
     }

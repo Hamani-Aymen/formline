@@ -113,7 +113,8 @@ describe("responses reads", () => {
     const form = await saveForm(api, owner, await createForm(api, owner), { status: "PUBLISHED", fields: [textField("Name")] });
     const repository = createPrismaResponsesRepository(prisma);
     expect(await repository.page(stranger.id, form.id, 0, 10)).toBeNull();
-    expect(await repository.all(stranger.id, form.id)).toBeNull();
-    expect(await repository.all(owner.id, form.id)).not.toBeNull();
+    const consume = async ({ overview }: { overview: { slug: string } }): Promise<string> => overview.slug;
+    expect(await repository.readForExport(stranger.id, form.id, consume)).toBeNull();
+    expect(await repository.readForExport(owner.id, form.id, consume)).toBe(form.slug);
   });
 });
