@@ -58,11 +58,16 @@ function email(value: unknown): FieldOutcome {
   return emailSchema.safeParse(trimmed).success ? ANSWERED(trimmed) : INVALID;
 }
 
+/** A finite number; a whole number must also be exactly representable (`Number.isSafeInteger`), so a stored value is the one the user typed. */
+function isStorableNumber(value: number): boolean {
+  return Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value));
+}
+
 function number(value: unknown): FieldOutcome {
   if (typeof value === "string" && value.trim() === "") {
     return UNANSWERED;
   }
-  return typeof value === "number" && Number.isFinite(value) ? ANSWERED(value) : INVALID;
+  return typeof value === "number" && isStorableNumber(value) ? ANSWERED(value) : INVALID;
 }
 
 function oneOf(value: unknown, options: readonly string[]): FieldOutcome {

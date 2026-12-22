@@ -103,6 +103,18 @@ describe("validateAnswers", () => {
     expect(validateAnswers(fields, { d: true }).ok).toBe(false);
   });
 
+  it("rejects a whole number outside the safe-integer range and keeps the boundary and fractions", () => {
+    const fields = [field("d", "NUMBER")];
+    const accepted = [Number.MAX_SAFE_INTEGER, Number.MIN_SAFE_INTEGER, -0.5, 1.5, 0.1, 1e-7, 123456789.123456];
+    for (const value of accepted) {
+      expect(validateAnswers(fields, { d: value }), String(value)).toEqual({ ok: true, answers: { d: value } });
+    }
+    const rejected = [Number.MAX_SAFE_INTEGER + 1, Number.MIN_SAFE_INTEGER - 1, 2 ** 60, 1e21, -1e21, Number.MAX_VALUE];
+    for (const value of rejected) {
+      expect(validateAnswers(fields, { d: value }), String(value)).toEqual({ ok: false, issues: [{ path: "answers.d", code: "FIELD_INVALID" }] });
+    }
+  });
+
   it("accepts a choice only from the options, and checkboxes without duplicates", () => {
     const fields = [field("e", "MULTIPLE_CHOICE", { options: CHOICES }), field("f", "CHECKBOXES", { options: CHOICES })];
     expect(validateAnswers(fields, { e: "Purple" }).ok).toBe(false);
