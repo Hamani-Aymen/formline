@@ -1,6 +1,7 @@
 import { ChangeDetectionStrategy, Component, HostListener, OnDestroy, computed, inject, signal } from "@angular/core";
 import { ActivatedRoute, RouterLink } from "@angular/router";
 import { readApiFailure, type ApiFailure } from "../auth/api-types";
+import { AuthService } from "../auth/auth.service";
 import { GENERIC_MESSAGE } from "../auth/error-messages";
 import { allowsPlaceholder, isAnswerable, isChoiceType, publicFormPath, type FieldType, type FormStatus } from "../forms/form-types";
 import { FormsApi } from "../forms/forms-api";
@@ -25,7 +26,7 @@ export const AUTOSAVE_DELAY_MS = 800;
 const MAX_FIELDS = 50;
 const MAX_OPTIONS = 50;
 
-export type SaveStatus = "saved" | "unsaved" | "saving" | "blocked" | "error" | "conflict" | "too-large" | "gone";
+export type SaveStatus = "saved" | "unsaved" | "saving" | "blocked" | "error" | "conflict" | "too-large" | "gone" | "session-expired";
 
 export const SAVE_STATUS_TEXT: Readonly<Record<SaveStatus, string>> = {
   saved: "Saved",
@@ -36,12 +37,13 @@ export const SAVE_STATUS_TEXT: Readonly<Record<SaveStatus, string>> = {
   conflict: "Not saved",
   "too-large": "Not saved",
   gone: "Not saved",
+  "session-expired": "Not saved",
 };
 
 /** The save states in which the queue is stopped: nothing is sent until the user reloads or retries. */
-const HALTED: ReadonlySet<SaveStatus> = new Set<SaveStatus>(["conflict", "error", "gone"]);
+const HALTED: ReadonlySet<SaveStatus> = new Set<SaveStatus>(["conflict", "error", "gone", "session-expired"]);
 /** States in which edits are on screen but will not be sent by themselves, so leaving would discard them. */
-const STRANDED: ReadonlySet<SaveStatus> = new Set<SaveStatus>(["blocked", "error", "conflict", "too-large", "gone"]);
+const STRANDED: ReadonlySet<SaveStatus> = new Set<SaveStatus>(["blocked", "error", "conflict", "too-large", "gone", "session-expired"]);
 /** States in which a closing tab would lose something: stranded edits plus a save that has not finished. */
 const UNFINISHED: ReadonlySet<SaveStatus> = new Set<SaveStatus>([...STRANDED, "unsaved", "saving"]);
 
@@ -116,6 +118,20 @@ const SMALL_BUTTON =
                 after a save that did not finish. Your edits below are not saved. Reload to continue from the saved version.
               </p>
               <button type="button" [class]="smallButton + ' mt-2'" data-testid="reload" (click)="reload()">Reload</button>
+            </div>
+          }
+          @if (status() === "session-expired") {
+            <div role="alert" class="mb-6 rounded-md border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-900" data-testid="session-expired">
+              <p>
+                Your session has ended, so your latest changes are not saved. They are kept on this page. Sign in again
+                (<a href="/login" target="_blank" rel="noopener" class="underline">open the sign-in page in a new tab</a>), then come back and try again.
+              </p>
+              @if (sessionNote(); as note) {
+                <p class="mt-2" data-testid="session-note">{{ note }}</p>
+              }
+              <button type="button" [class]="smallButton + ' mt-2'" data-testid="recheck-session" [disabled]="checkingSession()" (click)="recheckSession()">
+                Try again
+              </button>
             </div>
           }
           @if (status() === "too-large") {
@@ -306,6 +322,7 @@ const SMALL_BUTTON =
 })
 export class BuilderPage implements OnDestroy {
   private readonly api = inject(FormsApi);
+  private readonly auth = inject(AuthService);
   private readonly id: string = inject(ActivatedRoute).snapshot.paramMap.get("id") ?? "";
 
   protected readonly genericMessage = GENERIC_MESSAGE;
@@ -333,6 +350,9 @@ export class BuilderPage implements OnDestroy {
   protected readonly isCanonical = signal(false);
   protected readonly status = signal<SaveStatus>("saved");
   protected readonly blockedMessages = signal<string[]>([]);
+  /** What the last session check found, shown under the session-ended message. */
+  protected readonly sessionNote = signal<string | null>(null);
+  protected readonly checkingSession = signal(false);
   protected readonly errorMessage = signal(GENERIC_MESSAGE);
   protected readonly previewing = signal(false);
   protected readonly copied = signal(false);
@@ -605,6 +625,32 @@ export class BuilderPage implements OnDestroy {
     }
   }
 
+  /** Asks the server whether the session works again; only then is the save tried, so edits are never sent blind. */
+  protected async recheckSession(): Promise<void> {
+    if (this.checkingSession()) {
+      return;
+    }
+    this.checkingSession.set(true);
+    this.sessionNote.set(null);
+    const result = await this.auth.verifySession();
+    this.checkingSession.set(false);
+    switch (result) {
+      case "active":
+        this.retry();
+        return;
+      case "signed-out":
+        this.sessionNote.set("You are still signed out.");
+        return;
+      case "unreachable":
+        this.sessionNote.set("Cannot reach the server. Try again in a moment.");
+        return;
+      default: {
+        const unreachable: never = result;
+        return unreachable;
+      }
+    }
+  }
+
   protected retry(): void {
     this.queue.resume();
     this.status.set("unsaved");
@@ -688,6 +734,11 @@ export class BuilderPage implements OnDestroy {
         return "halt";
       case "NOT_FOUND":
         this.status.set("gone");
+        return "halt";
+      case "UNAUTHENTICATED":
+        // The edits stay on screen. The sign-in redirect is switched off for this request.
+        this.sessionNote.set(null);
+        this.status.set("session-expired");
         return "halt";
       case "PAYLOAD_TOO_LARGE":
         // Not a halt: the next edit may make the form small enough, and it is tried again.

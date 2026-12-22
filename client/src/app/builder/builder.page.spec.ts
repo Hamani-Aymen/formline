@@ -1,9 +1,10 @@
-import { provideHttpClient, withInterceptors } from "@angular/common/http";
+import { HttpClient, provideHttpClient, withInterceptors } from "@angular/common/http";
 import { HttpTestingController, provideHttpClientTesting, type TestRequest } from "@angular/common/http/testing";
 import { TestBed, type ComponentFixture } from "@angular/core/testing";
-import { ActivatedRoute, convertToParamMap, provideRouter } from "@angular/router";
+import { ActivatedRoute, Router, convertToParamMap, provideRouter } from "@angular/router";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { authInterceptor } from "../auth/auth.interceptor";
+import { AuthService } from "../auth/auth.service";
 import type { Form } from "../forms/form-types";
 import { AUTOSAVE_DELAY_MS, BuilderPage } from "./builder.page";
 import { leaveBuilderGuard } from "./leave.guard";
@@ -450,6 +451,93 @@ describe("BuilderPage", () => {
     fixture.detectChanges();
     expect(query<HTMLInputElement>(fixture, "#form-title").value).toBe("Saved title");
     expect(status(fixture)).toBe("Saved");
+  });
+
+  describe("when the session ends during autosave", () => {
+    const USER = { id: "u1", email: "a@example.com", name: "A" };
+
+    async function expire(): Promise<{ fixture: ComponentFixture<BuilderPage>; ctrl: HttpTestingController; navigate: ReturnType<typeof vi.spyOn> }> {
+      const { fixture, ctrl } = await open(form());
+      const auth = TestBed.inject(AuthService);
+      auth.user.set(USER);
+      const navigate = vi.spyOn(TestBed.inject(Router), "navigateByUrl");
+      typeInto(fixture, "#form-title", "Unsaved work");
+      await advance(AUTOSAVE_DELAY_MS);
+      expectSave(ctrl).flush({ error: { code: "UNAUTHENTICATED" } }, { status: 401, statusText: "Unauthorized" });
+      await flushMicrotasks();
+      fixture.detectChanges();
+      return { fixture, ctrl, navigate };
+    }
+
+    it("keeps the edits, stays signed in on screen, does not redirect, and stops sending", async () => {
+      const { fixture, ctrl, navigate } = await expire();
+      expect(status(fixture)).toBe("Not saved");
+      expect(query(fixture, '[data-testid="session-expired"]').textContent).toContain("Your session has ended");
+      expect(query<HTMLInputElement>(fixture, "#form-title").value).toBe("Unsaved work");
+      expect(TestBed.inject(AuthService).user()).toEqual(USER);
+      expect(navigate).not.toHaveBeenCalled();
+      expect(query<HTMLButtonElement>(fixture, '[data-testid="publish"]').disabled).toBe(true);
+
+      typeInto(fixture, "#form-title", "Typed after the session ended");
+      await advance(AUTOSAVE_DELAY_MS);
+      ctrl.expectNone("/api/forms/f1");
+      expect(query<HTMLInputElement>(fixture, "#form-title").value).toBe("Typed after the session ended");
+    });
+
+    it("asks before leaving, because the edits would be lost", async () => {
+      const { fixture } = await expire();
+      expect(fixture.componentInstance.hasStrandedEdits()).toBe(true);
+    });
+
+    it("checks the session on Try again, says so while still signed out, and sends nothing", async () => {
+      const { fixture, ctrl } = await expire();
+      query(fixture, '[data-testid="recheck-session"]').click();
+      ctrl.expectOne("/api/auth/me").flush({ error: { code: "UNAUTHENTICATED" } }, { status: 401, statusText: "Unauthorized" });
+      await flushMicrotasks();
+      fixture.detectChanges();
+      expect(query(fixture, '[data-testid="session-note"]').textContent).toContain("You are still signed out.");
+      expect(status(fixture)).toBe("Not saved");
+      ctrl.expectNone("/api/forms/f1");
+      expect(query<HTMLInputElement>(fixture, "#form-title").value).toBe("Unsaved work");
+    });
+
+    it("says when the server cannot be reached and keeps waiting", async () => {
+      const { fixture, ctrl } = await expire();
+      query(fixture, '[data-testid="recheck-session"]').click();
+      ctrl.expectOne("/api/auth/me").error(new ProgressEvent("error"));
+      await flushMicrotasks();
+      fixture.detectChanges();
+      expect(query(fixture, '[data-testid="session-note"]').textContent).toContain("Cannot reach the server");
+      ctrl.expectNone("/api/forms/f1");
+    });
+
+    it("saves the kept edits once the session works again, and the redirect stays off", async () => {
+      const { fixture, ctrl, navigate } = await expire();
+      query(fixture, '[data-testid="recheck-session"]').click();
+      ctrl.expectOne("/api/auth/me").flush({ user: USER });
+      await flushMicrotasks();
+      const request = expectSave(ctrl);
+      expect((request.request.body as { title: string }).title).toBe("Unsaved work");
+      request.flush({ form: savedForm(form({ title: "Unsaved work" })) });
+      await flushMicrotasks();
+      fixture.detectChanges();
+      expect(status(fixture)).toBe("Saved");
+      expect(root(fixture).querySelector('[data-testid="session-expired"]')).toBeNull();
+      expect(navigate).not.toHaveBeenCalled();
+    });
+
+    it("still signs the user out and redirects for a 401 on any other request", async () => {
+      const { ctrl } = await open(form());
+      const auth = TestBed.inject(AuthService);
+      auth.user.set(USER);
+      const navigate = vi.spyOn(TestBed.inject(Router), "navigateByUrl");
+      void TestBed.inject(HttpClient)
+        .get("/api/forms")
+        .subscribe({ error: () => undefined });
+      ctrl.expectOne("/api/forms").flush({ error: { code: "UNAUTHENTICATED" } }, { status: 401, statusText: "Unauthorized" });
+      expect(auth.user()).toBeNull();
+      expect(navigate).toHaveBeenCalledWith("/login");
+    });
   });
 
   it("explains a 413 and tries again after the next edit", async () => {
