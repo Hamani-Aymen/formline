@@ -1,0 +1,72 @@
+import { describe, expect, it } from "vitest";
+import type { FieldType } from "../forms/form-types";
+import { ANSWER_MESSAGES, checkAnswers, type PublicField } from "./answer-checks";
+
+function field(id: string, type: FieldType, overrides: Partial<PublicField> = {}): PublicField {
+  return { id, type, label: id, placeholder: null, required: false, options: null, ...overrides };
+}
+
+const CHOICES = ["Red", "Green"];
+
+describe("checkAnswers", () => {
+  it("builds the body from valid drafts and leaves unanswered optional fields out", () => {
+    const fields = [
+      field("a", "SHORT_TEXT"),
+      field("b", "EMAIL"),
+      field("c", "NUMBER"),
+      field("d", "MULTIPLE_CHOICE", { options: CHOICES }),
+      field("e", "CHECKBOXES", { options: CHOICES }),
+      field("f", "RATING"),
+      field("g", "DROPDOWN", { options: CHOICES }),
+      field("h", "HEADING"),
+      field("i", "LONG_TEXT"),
+    ];
+    const result = checkAnswers(fields, { a: "Ada", b: " ada@example.com ", c: "12.5", d: "Red", e: ["Green", "Red", "Red"], f: 4, g: "", h: "x" });
+    expect(result.errors).toEqual({});
+    expect(result.answers).toEqual({ a: "Ada", b: "ada@example.com", c: 12.5, d: "Red", e: ["Green", "Red"], f: 4 });
+  });
+
+  it("requires required fields, treating whitespace, empty arrays and no choice as unanswered", () => {
+    const fields = [
+      field("a", "SHORT_TEXT", { required: true }),
+      field("b", "CHECKBOXES", { required: true, options: CHOICES }),
+      field("c", "RATING", { required: true }),
+      field("d", "NUMBER", { required: true }),
+    ];
+    expect(checkAnswers(fields, { a: "   ", b: [], c: null, d: "" }).errors).toEqual({
+      a: ANSWER_MESSAGES.required,
+      b: ANSWER_MESSAGES.required,
+      c: ANSWER_MESSAGES.required,
+      d: ANSWER_MESSAGES.required,
+    });
+    expect(checkAnswers(fields, {}).errors).toHaveProperty("a");
+  });
+
+  it("explains an invalid email, number, choice and over-long text", () => {
+    const fields = [
+      field("a", "EMAIL"),
+      field("b", "NUMBER"),
+      field("c", "MULTIPLE_CHOICE", { options: CHOICES }),
+      field("d", "SHORT_TEXT"),
+      field("e", "LONG_TEXT"),
+    ];
+    const result = checkAnswers(fields, { a: "nope", b: "twelve", c: "Blue", d: "x".repeat(501), e: "x".repeat(5001) });
+    expect(result.errors).toEqual({
+      a: ANSWER_MESSAGES.email,
+      b: ANSWER_MESSAGES.number,
+      c: ANSWER_MESSAGES.choice,
+      d: "Use at most 500 characters.",
+      e: "Use at most 5000 characters.",
+    });
+    expect(result.answers).toEqual({});
+  });
+
+  it("rejects non-finite numbers and out-of-range ratings", () => {
+    const fields = [field("a", "NUMBER"), field("b", "RATING")];
+    expect(checkAnswers(fields, { a: "Infinity", b: 9 }).errors).toEqual({ a: ANSWER_MESSAGES.number, b: ANSWER_MESSAGES.rating });
+  });
+
+  it("never asks for an answer to a heading", () => {
+    expect(checkAnswers([field("h", "HEADING", { required: true })], {})).toEqual({ answers: {}, errors: {} });
+  });
+});
