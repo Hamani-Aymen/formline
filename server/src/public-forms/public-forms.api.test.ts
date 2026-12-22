@@ -9,7 +9,9 @@ import {
   createTestUser,
   saveForm,
   textField,
+  updateBody as updateBodyFor,
   type ApiClient,
+  type FieldBody,
   type SavedForm,
   type TestUser,
 } from "../testing/api-harness.js";
@@ -151,6 +153,42 @@ describe("POST /api/public/forms/:slug/submissions", () => {
     expect(snapshot.map((field) => field.order)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
     expect(snapshot[4]?.options).toEqual(CHOICES);
     expect(snapshot[1]?.options).toBeNull();
+  });
+
+  describe("the P2 size guarantee for the largest checkbox forms", () => {
+    // 50 options of 200 characters that JSON writes as six bytes each (control characters), all picked.
+    const worstOptions = Array.from({ length: 50 }, (_, index) => {
+      const first = String.fromCharCode(1 + Math.floor(index / 8));
+      const second = String.fromCharCode(1 + (index % 8));
+      return `${first}${second}${"\u0001".repeat(198)}`;
+    });
+    const checkboxField = (label: string): FieldBody => ({ type: "CHECKBOXES", label, required: false, options: worstOptions });
+
+    it("accepts the largest publishable form with every option of every field picked", async () => {
+      owner = await createTestUser(prisma, EMAIL_DOMAIN);
+      // 34 such fields are the most the publish check allows; each answer is about 60 KB.
+      const form = await saveForm(api, owner, await createForm(api, owner), {
+        status: "PUBLISHED",
+        fields: Array.from({ length: 34 }, (_, index) => checkboxField(`Tags ${index}`)),
+      });
+      const answers = Object.fromEntries(form.fields.map((field) => [field.id, worstOptions]));
+      const body = JSON.stringify({ answers });
+      expect(Buffer.byteLength(body)).toBeGreaterThan(1_900_000);
+      expect(Buffer.byteLength(body)).toBeLessThanOrEqual(2 * 1024 * 1024);
+
+      const response = await api.post(`/api/public/forms/${form.slug}/submissions`).set("Content-Type", "application/json").send(body);
+      expect(response.status).toBe(201);
+    });
+
+    it("refuses to publish one field more, instead of publishing a form that could reject a valid answer", async () => {
+      owner = await createTestUser(prisma, EMAIL_DOMAIN);
+      const draft = await createForm(api, owner);
+      const response = await api.put(`/api/forms/${draft.id}`, owner).send(
+        updateBodyFor(draft, { status: "PUBLISHED", fields: Array.from({ length: 35 }, (_, index) => checkboxField(`Tags ${index}`)) }),
+      );
+      expect(response.status).toBe(400);
+      expect(response.body.error.details.fields).toContainEqual({ path: "fields", code: "FORM_TOO_LARGE" });
+    });
   });
 
   it("treats a raw __proto__ answer key like any other unknown key and stores nothing", async () => {

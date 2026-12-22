@@ -426,11 +426,17 @@ describe("PUT /api/forms/:id", () => {
       expect(saved.fields.map((field) => field.options)).toEqual([[""], ["a", ""]]);
     });
 
-    it("answers 404 for a missing or foreign form whatever its content, and 409 before 400 on an owned one", async () => {
+    it("answers 404 for a missing or foreign form whatever its publish or duplicate-id problems, and 409 before 400 on an owned one", async () => {
       await twoUsers();
       const theirs = await createForm(api, bob);
       const invalid = { status: "PUBLISHED", fields: [textField("")] };
-      const duplicateIds = { fields: [{ id: randomUUID(), type: "SHORT_TEXT", label: "x", required: false }, { id: "00000000-0000-4000-8000-000000000000", type: "SHORT_TEXT", label: "y", required: false }] };
+      const repeated = randomUUID();
+      const duplicateIds = { fields: [{ id: repeated, type: "SHORT_TEXT", label: "x", required: false }, { id: repeated, type: "SHORT_TEXT", label: "y", required: false }] };
+      // The same body on a form the caller owns is refused for exactly this reason, so the 404s below prove the order.
+      const own = await createForm(api, alice);
+      const owned = await api.put(`/api/forms/${own.id}`, alice).send(updateBody(own, duplicateIds));
+      expect(owned.status).toBe(400);
+      expect(owned.body.error.details.fields).toContainEqual({ path: "fields.1.id", code: "FIELD_DUPLICATE" });
 
       for (const changes of [invalid, duplicateIds]) {
         const foreign = await api.put(`/api/forms/${theirs.id}`, alice).send(updateBody(theirs, changes));
