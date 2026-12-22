@@ -26,7 +26,7 @@ validation, response columns, pagination, and CSV (BOM, CRLF, formula neutraliza
 
 ## Review round (external reviews, each claim checked against the code)
 
-Fixed, each with a regression test: builder header follows the last saved status; Publish and
+Fixed, each with a regression test except where noted below: builder header follows the last saved status; Publish and
 Unpublish do nothing while the queue is halted; publish problems stay on screen and follow the
 edits; draft blank-title heading; server 400 reasons shown; leave guard and `beforeunload`;
 route parameter changes build a fresh page; stale server field messages; unknown-field submit
@@ -35,7 +35,20 @@ errors; number input text; inputs disabled while submitting; U+0000 and lone sur
 ownership, canonical and conflict; ESLint covers `./api-error.js`; responses read from one
 REPEATABLE READ snapshot (test fails under READ COMMITTED); unique response headers; lock tests
 now fail unless the intended statement is blocked; public GET reads in one snapshot; raw
-`__proto__` answer key refused; `duplicateTitle` no longer cuts an emoji.
+`__proto__` answer key refused; `duplicateTitle` no longer cuts an emoji; a refused publish returns the
+editor to a draft so other edits still save; an invalid edit that has not reached its autosave, and
+a deleted form (`gone`), now trigger the leave warning; the ESLint boundary rules are pinned by
+`eslint-boundaries.test.ts`; the largest checkbox form (34 fields, every option picked) is accepted
+and one field more is refused at publish.
+
+No regression test: the public GET snapshot (a `REPEATABLE READ` transaction around Prisma's two
+reads; the second read cannot be gated from a test). Not claimed as tested.
+
+The update-order test shows a missing or foreign form gets 404 whatever its publish or duplicate-id
+problems. Body shape errors (strict schema, wrong types) are still a 400 before the ownership check.
+
+Checked and not a defect: the client does not filter field issue codes (`readApiFailure` keeps any
+code; `api-types.spec.ts`). `FIELD_ISSUE_CODES` is the M1 auth contract list only.
 
 Open and awaiting owner decisions: see the final report of the review round.
 
