@@ -16,7 +16,11 @@ The dashboard is an empty shell until the form builder lands.
 
 ## Live demo
 
-Not published yet. The live URL and demo credentials will be added here once the deployment has been verified.
+Live: https://formline-2fz9.onrender.com
+
+Demo account: `demo@formline.app` / `FormlineDemo2026!` (a public sandbox account). On the sign-in page, **Use Demo Account** fills these in.
+
+The app runs on Render's free plan. After 15 minutes without traffic the service sleeps, so the first request can take about a minute. The free database is temporary and may be recreated.
 
 ## How it works
 

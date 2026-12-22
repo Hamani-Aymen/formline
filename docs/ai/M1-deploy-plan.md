@@ -96,8 +96,8 @@ Expect `8435649` at the top unless something newer was merged. Then create the b
 
 **Order**, because Render deploys the branch it is linked to:
 
-1. Branch 1 changes are reviewed and merged by PR into `develop`, then `develop` into `main` (CI `verify` green). The owner does the git work.
-2. In Render: **New > Blueprint**, repository `Hamani-Aymen/formline`, branch `main`. The price preview must show $0 (section 3). Create it. The first deploy starts; the app answers `/api/health`, but sign-in does not work until step 4 (no tables yet). **Then open the Blueprint's Settings page and set Auto Sync to No.** From then on, changes to `render.yaml` reach Render only through "Manual sync" on the Blueprint's page.
+1. Owner decision (2026-12-22): the first deploy comes from the Branch 1 feature branch `docs/m1-closeout-and-deploy`, so the live checks and the README live URL (W6) land on the same branch before it merges. The branch is pushed. The owner does the git work and the Render steps.
+2. In Render: **New > Blueprint**, repository `Hamani-Aymen/formline`, branch `docs/m1-closeout-and-deploy`. The price preview must show $0 (section 3). Create it. The first deploy starts; the app answers `/api/health`, but sign-in does not work until step 4 (no tables yet). **Then open the Blueprint's Settings page and set Auto Sync to No.** From then on, changes to `render.yaml` reach Render only through "Manual sync" on the Blueprint's page.
 3. In the database page, copy the **External Database URL** (not the Internal one). The web service already uses the internal URL through `render.yaml`.
 4. Migrate and seed. PowerShell, working directory `c:\dev\formline\server`.
 
@@ -148,6 +148,8 @@ Remove-Variable s -ErrorAction SilentlyContinue
 
 5. Run the live checks (below), then W6 (a small README PR).
 6. Record the database creation date and its expiry date (section 3).
+
+**Repoint to `main` after the merge.** Branch 1 merges by PR into `develop`, then `develop` into `main` (CI `verify` green). After that merge, change the Blueprint's branch to `main` in its Render settings before the feature branch is deleted; otherwise Render loses its deploy source. This Render setting was not checked against Render's documentation when this was written; confirm it in the dashboard, and record the result here if it differs.
 
 **Deploys after the first.** With `autoDeployTrigger: off`, pushing to `main` deploys nothing. After each merge to `main` the owner runs a manual deploy of the latest commit in the Render dashboard and confirms the live commit equals the head of `main`. Any change that adds a migration is applied first with the step 4 commands, then deployed. (Milestones 2 and 3 are expected to need no migration; Branch 2's plan confirms that.)
 
