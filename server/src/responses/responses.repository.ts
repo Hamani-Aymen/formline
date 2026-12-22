@@ -1,6 +1,7 @@
 import { Prisma, type PrismaClient } from "../../generated/prisma/client.js";
 import { parseAnswers, parseSnapshot } from "../field-snapshot.js";
 import { FIELD_TYPES, type FieldType } from "../field-types.js";
+import { packBySize, type SizedRow } from "./batching.js";
 import type { CurrentField, SnapshotColumn, StoredSubmission } from "./columns.js";
 
 // Prisma access for responses. Every method takes the owner's `userId` and scopes its first read
@@ -26,7 +27,11 @@ export interface ResponsesSnapshot {
 /** What an export reads: the overview, then the submissions in bounded batches. */
 export interface ExportRead {
   overview: ResponsesOverview;
-  /** At most `EXPORT_BATCH` submissions per batch, newest first by `submittedAt`, then `id`. Stopping early stops the reads. */
+  /**
+   * Newest first by `submittedAt`, then `id`. A batch holds at most `maxRows` submissions and, unless a
+   * single submission is larger than that, at most `byteBudget` bytes of stored JSON. A batch is read only
+   * when the consumer asks for it, so stopping early stops the reads.
+   */
   batches: AsyncGenerator<StoredSubmission[], void>;
 }
 
@@ -51,12 +56,27 @@ function isFieldType(value: string): value is FieldType {
   return FIELD_TYPES.some((type) => type === value);
 }
 
-export const EXPORT_BATCH = 500;
+/**
+ * How an export reads submissions. Memory per export is bounded by `byteBudget` of stored JSON text per
+ * batch (a parsed batch is a few times that), not by the row count: a submission can hold up to about
+ * 2 MiB of answers and its snapshot up to about 1.5 MiB, so 500 rows alone could be over a gigabyte.
+ */
+export interface ExportBatching {
+  maxRows: number;
+  byteBudget: number;
+}
+
+export const EXPORT_BATCHING: ExportBatching = { maxRows: 500, byteBudget: 4 * 1024 * 1024 };
+
 /** An export reads every row, so its transaction gets more than the 5 seconds Prisma allows by default. */
 const READ_TRANSACTION = { isolationLevel: Prisma.TransactionIsolationLevel.RepeatableRead, timeout: 60_000 } as const;
 type Tx = Prisma.TransactionClient;
 
-export function createPrismaResponsesRepository(prisma: PrismaClient): ResponsesRepository {
+interface SizeRow extends SizedRow {
+  id: string;
+}
+
+export function createPrismaResponsesRepository(prisma: PrismaClient, batching: ExportBatching = EXPORT_BATCHING): ResponsesRepository {
   function toStored(row: { id: string; submittedAt: Date; answers: unknown; fieldsSnapshot: unknown }): StoredSubmission {
     return {
       id: row.id,
@@ -112,27 +132,44 @@ export function createPrismaResponsesRepository(prisma: PrismaClient): Responses
     };
   }
 
-  async function* readBatches(tx: Tx, formId: string): AsyncGenerator<StoredSubmission[], void> {
-    let cursor: { id: string } | undefined;
-    for (;;) {
-      const rows = await tx.submission.findMany({
-        where: { formId },
-        orderBy: [{ submittedAt: "desc" }, { id: "desc" }],
-        take: EXPORT_BATCH,
-        ...(cursor === undefined ? {} : { cursor, skip: 1 }),
-      });
-      const last = rows.at(-1);
-      if (last === undefined) {
-        return;
-      }
-      yield rows.map(toStored);
-      if (rows.length < EXPORT_BATCH) {
-        return;
-      }
-      cursor = { id: last.id };
-    }
+  /** The next `limit` rows after `after` (newest first) with only their id and stored size: no JSON leaves the database. */
+  async function readSizes(tx: Tx, formId: string, after: string | null, limit: number): Promise<SizeRow[]> {
+    const rows =
+      after === null
+        ? await tx.$queryRaw<{ id: string; size: number }[]>`
+            SELECT "id", (octet_length("answers"::text) + octet_length("fieldsSnapshot"::text)) AS "size"
+            FROM "Submission"
+            WHERE "formId" = ${formId}::uuid
+            ORDER BY "submittedAt" DESC, "id" DESC
+            LIMIT ${limit}`
+        : await tx.$queryRaw<{ id: string; size: number }[]>`
+            SELECT "id", (octet_length("answers"::text) + octet_length("fieldsSnapshot"::text)) AS "size"
+            FROM "Submission"
+            WHERE "formId" = ${formId}::uuid
+              AND ("submittedAt", "id") < (SELECT "submittedAt", "id" FROM "Submission" WHERE "id" = ${after}::uuid)
+            ORDER BY "submittedAt" DESC, "id" DESC
+            LIMIT ${limit}`;
+    return rows.map((row) => ({ id: row.id, size: Number(row.size) }));
   }
 
+  async function* readBatches(tx: Tx, formId: string): AsyncGenerator<StoredSubmission[], void> {
+    let after: string | null = null;
+    for (;;) {
+      const sizes = await readSizes(tx, formId, after, batching.maxRows);
+      for (const group of packBySize(sizes, batching.byteBudget, batching.maxRows)) {
+        const rows = await tx.submission.findMany({
+          where: { id: { in: group.map((row) => row.id) } },
+          orderBy: [{ submittedAt: "desc" }, { id: "desc" }],
+        });
+        yield rows.map(toStored);
+      }
+      const last = sizes.at(-1);
+      if (last === undefined || sizes.length < batching.maxRows) {
+        return;
+      }
+      after = last.id;
+    }
+  }
   return {
     page: (userId, formId, skip, take) =>
       prisma.$transaction(async (tx): Promise<ResponsesSnapshot | null> => {

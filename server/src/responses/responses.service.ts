@@ -18,7 +18,8 @@ export interface ResponsesPage {
 
 export type ListResult = { kind: "found"; page: ResponsesPage } | { kind: "not-found" };
 export type ExportResult =
-  | { kind: "found"; fileName: string; csv: string }
+  /** The file as UTF-8 chunks (each line encoded once) and their total size in bytes. */
+  | { kind: "found"; fileName: string; chunks: Buffer[]; bytes: number }
   | { kind: "too-large" }
   | { kind: "not-found" };
 
@@ -59,25 +60,27 @@ export function createResponsesService(repository: ResponsesRepository, options:
     async exportCsv(userId, formId) {
       // The file is built line by line and its size is counted as it grows, so a form that is too
       // large stops being read at the cap and the response is decided before any byte is sent.
+      // Peak memory is the batch being parsed (see `EXPORT_BATCHING`) plus the output so far, held once
+      // as UTF-8 bytes: at most the cap, never a second copy, because the route writes the chunks as they are.
       const result = await repository.readForExport(userId, formId, async ({ overview, batches }): Promise<ExportResult> => {
         const columns = buildColumns(overview.currentFields, overview.snapshotColumns, [SUBMITTED_AT_HEADER]);
-        const header = `${CSV_BOM}${csvHeaderLine(columns)}${CSV_LINE_END}`;
-        let bytes = Buffer.byteLength(header, "utf8");
+        const header = Buffer.from(`${CSV_BOM}${csvHeaderLine(columns)}${CSV_LINE_END}`, "utf8");
+        let bytes = header.length;
         if (bytes > exportLimit) {
           return { kind: "too-large" };
         }
-        const parts = [header];
+        const chunks = [header];
         for await (const batch of batches) {
           for (const submission of batch) {
-            const line = `${csvRowLine(buildRow(columns, submission))}${CSV_LINE_END}`;
-            bytes += Buffer.byteLength(line, "utf8");
+            const line = Buffer.from(`${csvRowLine(buildRow(columns, submission))}${CSV_LINE_END}`, "utf8");
+            bytes += line.length;
             if (bytes > exportLimit) {
               return { kind: "too-large" };
             }
-            parts.push(line);
+            chunks.push(line);
           }
         }
-        return { kind: "found", fileName: `${overview.slug}-responses.csv`, csv: parts.join("") };
+        return { kind: "found", fileName: `${overview.slug}-responses.csv`, chunks, bytes };
       });
       return result ?? { kind: "not-found" };
     },

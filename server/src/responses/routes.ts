@@ -68,7 +68,14 @@ export function createResponsesRouter(deps: ResponsesRouterDeps): Router {
       case "found":
         res.setHeader("Content-Type", "text/csv; charset=utf-8");
         res.setHeader("Content-Disposition", `attachment; filename="${result.fileName}"`);
-        res.status(200).send(result.csv);
+        res.setHeader("Content-Length", String(result.bytes));
+        res.status(200);
+        // The file is complete and within the cap by now; the chunks are already in memory, so writing
+        // them one by one adds no second copy (unlike joining them into one buffer first).
+        for (const chunk of result.chunks) {
+          res.write(chunk);
+        }
+        res.end();
         return;
       case "too-large":
         throw new ApiError(413, "EXPORT_TOO_LARGE");
