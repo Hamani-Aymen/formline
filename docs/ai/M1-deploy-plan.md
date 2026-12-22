@@ -30,7 +30,7 @@ Sources: `https://render.com/docs/free`, `https://render.com/pricing`, `https://
 | Hobby workspace includes 5 GB outbound bandwidth and 500 build-pipeline minutes per month, shared by the workspace | Section 3, spend safeguard |
 | Free services cannot run a pre-deploy command, one-off jobs or a shell | Not needed: D-1 is manual from the workstation |
 | `fromDatabase` with `property: connectionString` is the URL "for connecting over the private network" (Blueprint spec) | `render.yaml` already gives the web service the **internal** URL. The external URL is for the workstation only |
-| External connections are always TLS-encrypted and Render rejects `sslmode=disable`; the default IP allow list is `0.0.0.0/0` (valid credentials still required) | The workstation can reach the database. The runbook adds `sslmode=require` |
+| External connections are always TLS-encrypted and Render rejects `sslmode=disable`; the default IP allow list is `0.0.0.0/0` (valid credentials still required) | The workstation can reach the database. The runbook forces `sslmode=require` (replacing any existing value) |
 | Render documents "service-initiated traffic" (for example to an external database) as a possible reason to suspend a free web service | The deployed service uses the internal URL only |
 | `render.yaml` already pins `postgresMajorVersion: "16"`; Render's default for a new database is 18 | The pin stays. It matches CI and Compose (`postgres:16`) |
 | `autoDeployTrigger` accepts `commit`, `checksPass`, `off`. In YAML an unquoted `off` is a boolean, so the value is written `"off"` (the Blueprint spec's own example quotes it) | D-2, W4 |
@@ -101,13 +101,15 @@ Expect `8435649` at the top unless something newer was merged. Then create the b
 3. In the database page, copy the **External Database URL** (not the Internal one). The web service already uses the internal URL through `render.yaml`.
 4. Migrate and seed. PowerShell, working directory `c:\dev\formline\server`.
 
-Set the URL without echo or history, and make it TLS-safe whether or not it already has a query string:
+Set the URL without echo or history, and force `sslmode=require`: any existing `sslmode` value (including `disable`) is replaced, and the parameter is added with `?` or `&` when absent:
 
 ```powershell
 $s = Read-Host "Render EXTERNAL database URL" -AsSecureString
 $env:DATABASE_URL = [System.Net.NetworkCredential]::new("", $s).Password
 Remove-Variable s
-if ($env:DATABASE_URL -notmatch "sslmode=") {
+if ($env:DATABASE_URL -match "sslmode=") {
+  $env:DATABASE_URL = $env:DATABASE_URL -replace "sslmode=[^&]*", "sslmode=require"
+} else {
   $sep = if ($env:DATABASE_URL.Contains("?")) { "&" } else { "?" }
   $env:DATABASE_URL = "$($env:DATABASE_URL)${sep}sslmode=require"
 }

@@ -1,6 +1,6 @@
 # Formline
 
-Formline is a simplified, document-style form builder inspired by [Tally](https://tally.so). The goal is a minimal, fast interface: a white canvas, clear typography and no clutter. You sign in, build a form, publish it, share the public link and read the responses.
+Formline is a simplified, document-style form builder inspired by [Tally](https://tally.so). The goal is a minimal, fast interface: a white canvas, clear typography and no clutter. The intended workflow is to sign in, build a form, publish it, share the public link and read the responses.
 
 ## Status
 
@@ -22,7 +22,7 @@ Not published yet. The live URL and demo credentials will be added here once the
 
 - One container. Express serves the JSON API under `/api` and the built Angular app from the same origin, so production needs no CORS.
 - PostgreSQL 16 through Prisma. Sessions are stored in the database and sent in an `HttpOnly` cookie (`__Host-` prefixed and `Secure` in production). Passwords are hashed with Argon2id.
-- Every API payload is validated with Zod. Login and registration are rate limited.
+- Authentication API request payloads are validated with Zod. Login and registration are rate limited.
 - Angular 22 (standalone components and signals) with Tailwind CSS for the client.
 
 Product requirements, data model and locked decisions are in [SPEC.md](SPEC.md). Design notes and verification records are in [docs/](docs/).
@@ -62,15 +62,18 @@ Stop everything with `docker compose down`. Add `-v` to also delete the local da
 
 ## Tests and checks
 
-Server tests run against a disposable database named `formline_test` (see `.env.example`). Create it once while the `db` container is running:
+Server tests run against a disposable database named `formline_test` (see `TEST_DATABASE_URL` in `.env.example`; the root `.env` from the setup above is required). The test run does not create or migrate that database, so do both once while the `db` container is running (the second command is from `server/`):
 
 ```powershell
 docker compose exec -T db psql -U formline -d formline -c "CREATE DATABASE formline_test"
+cd server
+$env:DATABASE_URL = "postgresql://formline:formline@localhost:5432/formline_test"; npx prisma migrate deploy; Remove-Item Env:DATABASE_URL
 ```
 
-Server, from `server/`:
+Server, from `server/` (`typecheck`, `build` and `test` run `prisma generate` themselves):
 
 ```powershell
+npm ci
 npm run typecheck
 npm run lint
 npm test
