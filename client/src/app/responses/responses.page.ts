@@ -2,13 +2,24 @@ import { ChangeDetectionStrategy, Component, computed, inject, signal } from "@a
 import { ActivatedRoute, RouterLink } from "@angular/router";
 import { readApiFailure } from "../auth/api-types";
 import { GENERIC_MESSAGE } from "../auth/error-messages";
-import { publicFormPath, type Form } from "../forms/form-types";
+import { DRAFT_LINK_NOTE, publicFormPath, type Form } from "../forms/form-types";
 import { formatDateTime } from "../forms/format";
 import { FormsApi } from "../forms/forms-api";
-import { ResponsesApi } from "./responses-api";
-import { exportCsvPath, formatCell, isNumericColumn, pageCount, type CellValue, type ResponseColumn, type ResponsesPage } from "./responses-table";
+import { ExportTooLargeError, ResponsesApi } from "./responses-api";
+import { formatCell, isNumericColumn, pageCount, type CellValue, type ResponseColumn, type ResponsesPage } from "./responses-table";
 
 export const RESPONSES_PAGE_SIZE = 25;
+export const EXPORT_TOO_LARGE_MESSAGE = "This form has too many responses to export as one file.";
+
+/** Hands a downloaded file to the browser under the given name. */
+function saveFile(blob: Blob, fileName: string): void {
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement("a");
+  link.href = url;
+  link.download = fileName;
+  link.click();
+  URL.revokeObjectURL(url);
+}
 
 type Load = { kind: "loading" } | { kind: "missing" } | { kind: "failed" } | { kind: "ready" };
 
@@ -45,9 +56,13 @@ const SMALL_BUTTON =
               <div class="flex flex-wrap items-start justify-between gap-4">
                 <h1 class="text-2xl font-semibold tracking-tight">{{ current.title }}</h1>
                 @if (responses.total > 0) {
-                  <a [class]="button" [href]="exportPath()" download data-testid="export-csv">Export CSV</a>
+                  <button type="button" [class]="button" [disabled]="exporting()" data-testid="export-csv" (click)="exportCsv()">Export CSV</button>
                 }
               </div>
+
+              @if (exportError(); as message) {
+                <p role="alert" class="mt-4 text-sm text-red-600" data-testid="export-error">{{ message }}</p>
+              }
 
               <dl class="mt-6 grid grid-cols-2 gap-4 sm:max-w-md">
                 <div class="rounded-lg border border-neutral-200 p-4">
@@ -64,6 +79,9 @@ const SMALL_BUTTON =
                 <div class="mt-10 rounded-lg border border-dashed border-neutral-300 p-8 text-center" data-testid="empty">
                   <p class="text-neutral-700">No responses yet.</p>
                   <button type="button" [class]="button + ' mt-4'" (click)="copyLink()">{{ copied() ? "Copied" : "Copy link" }}</button>
+                  @if (copied() && current.status === "DRAFT") {
+                    <p class="mt-3 text-xs text-neutral-500" role="status" data-testid="draft-link-note">{{ draftNote }}</p>
+                  }
                 </div>
               } @else {
                 <div class="mt-8 overflow-x-auto rounded-lg border border-neutral-200">
@@ -109,12 +127,15 @@ export class ResponsesPageComponent {
 
   protected readonly button = SMALL_BUTTON;
   protected readonly genericMessage = GENERIC_MESSAGE;
+  protected readonly draftNote = DRAFT_LINK_NOTE;
 
   protected readonly load = signal<Load>({ kind: "loading" });
   protected readonly form = signal<Form | null>(null);
   protected readonly data = signal<ResponsesPage | null>(null);
   protected readonly busy = signal(false);
   protected readonly copied = signal(false);
+  protected readonly exporting = signal(false);
+  protected readonly exportError = signal<string | null>(null);
 
   protected readonly pages = computed(() => {
     const data = this.data();
@@ -129,8 +150,20 @@ export class ResponsesPageComponent {
     void this.fetch(1);
   }
 
-  protected exportPath(): string {
-    return exportCsvPath(this.id);
+  protected async exportCsv(): Promise<void> {
+    const form = this.form();
+    if (form === null || this.exporting()) {
+      return;
+    }
+    this.exporting.set(true);
+    this.exportError.set(null);
+    try {
+      saveFile(await this.responsesApi.exportCsv(this.id), `${form.slug}-responses.csv`);
+    } catch (error) {
+      this.exportError.set(error instanceof ExportTooLargeError ? EXPORT_TOO_LARGE_MESSAGE : GENERIC_MESSAGE);
+    } finally {
+      this.exporting.set(false);
+    }
   }
 
   protected submitted(iso: string): string {

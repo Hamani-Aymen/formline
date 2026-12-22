@@ -1,11 +1,11 @@
 import { provideHttpClient, withInterceptors } from "@angular/common/http";
-import { HttpTestingController, provideHttpClientTesting } from "@angular/common/http/testing";
+import { HttpTestingController, provideHttpClientTesting, type TestRequest } from "@angular/common/http/testing";
 import { TestBed, type ComponentFixture } from "@angular/core/testing";
 import { ActivatedRoute, convertToParamMap, provideRouter } from "@angular/router";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { authInterceptor } from "../auth/auth.interceptor";
-import type { Form } from "../forms/form-types";
-import { ResponsesPageComponent } from "./responses.page";
+import { DRAFT_LINK_NOTE, type Form } from "../forms/form-types";
+import { EXPORT_TOO_LARGE_MESSAGE, ResponsesPageComponent } from "./responses.page";
 import type { ResponsesPage } from "./responses-table";
 
 const FORM: Form = {
@@ -42,11 +42,22 @@ function root(fixture: ComponentFixture<ResponsesPageComponent>): HTMLElement {
   return fixture.nativeElement as HTMLElement;
 }
 
-async function open(page: ResponsesPage): Promise<{ fixture: ComponentFixture<ResponsesPageComponent>; ctrl: HttpTestingController }> {
+function query<T extends HTMLElement = HTMLElement>(fixture: ComponentFixture<ResponsesPageComponent>, testId: string): T {
+  const element = root(fixture).querySelector<T>(`[data-testid="${testId}"]`);
+  if (element === null) {
+    throw new Error(`missing ${testId}`);
+  }
+  return element;
+}
+
+async function open(
+  page: ResponsesPage,
+  loaded: Form = FORM,
+): Promise<{ fixture: ComponentFixture<ResponsesPageComponent>; ctrl: HttpTestingController }> {
   const ctrl = configure();
   const fixture = TestBed.createComponent(ResponsesPageComponent);
   fixture.detectChanges();
-  ctrl.expectOne("/api/forms/f1").flush({ form: FORM });
+  ctrl.expectOne("/api/forms/f1").flush({ form: loaded });
   const request = ctrl.expectOne((req) => req.url === "/api/forms/f1/submissions");
   expect(request.request.params.get("page")).toBe("1");
   expect(request.request.params.get("pageSize")).toBe("25");
@@ -70,7 +81,7 @@ describe("ResponsesPageComponent", () => {
     expect(element.querySelector('[data-testid="last"]')?.textContent).toContain("None yet");
   });
 
-  it("shows the summary, the table from the columns and rows, and a plain export link", async () => {
+  it("shows the summary, the table from the columns and rows, and an export button", async () => {
     const { fixture } = await open({
       columns: [
         { header: "Name", type: "SHORT_TEXT" },
@@ -94,9 +105,110 @@ describe("ResponsesPageComponent", () => {
     const cells = Array.from(element.querySelectorAll("tbody tr")).map((tr) => Array.from(tr.querySelectorAll("td")).map((td) => td.textContent?.trim()));
     expect(cells[0]?.slice(1)).toEqual(["Bo", "a, b", "-5"]);
     expect(cells[1]?.slice(1)).toEqual(["Ada", "", "3"]);
-    const link = element.querySelector<HTMLAnchorElement>('[data-testid="export-csv"]');
-    expect(link?.getAttribute("href")).toBe("/api/forms/f1/submissions/export.csv");
-    expect(link?.hasAttribute("download")).toBe(true);
+    const button = element.querySelector<HTMLButtonElement>('[data-testid="export-csv"]');
+    expect(button?.tagName).toBe("BUTTON");
+    expect(button?.textContent?.trim()).toBe("Export CSV");
+  });
+
+  describe("export", () => {
+    const WITH_ROWS: ResponsesPage = {
+      columns: [{ header: "Name", type: "SHORT_TEXT" }],
+      rows: [{ id: "s1", submittedAt: "2026-02-01T09:30:00.000Z", values: ["Ada"] }],
+      total: 1,
+      page: 1,
+      pageSize: 25,
+      lastSubmittedAt: "2026-02-01T09:30:00.000Z",
+    };
+    const originalCreate = URL.createObjectURL;
+    const originalRevoke = URL.revokeObjectURL;
+
+    afterEach(() => {
+      URL.createObjectURL = originalCreate;
+      URL.revokeObjectURL = originalRevoke;
+      vi.restoreAllMocks();
+    });
+
+    function exportRequest(ctrl: HttpTestingController): TestRequest {
+      const request = ctrl.expectOne("/api/forms/f1/submissions/export.csv");
+      expect(request.request.responseType).toBe("blob");
+      return request;
+    }
+
+    it("downloads the file under the form name", async () => {
+      const { fixture, ctrl } = await open(WITH_ROWS);
+      const created: Blob[] = [];
+      URL.createObjectURL = (blob: Blob | MediaSource): string => {
+        created.push(blob as Blob);
+        return "blob:csv";
+      };
+      const revoke = vi.fn();
+      URL.revokeObjectURL = revoke;
+      const names: string[] = [];
+      vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
+        names.push(`${this.download}|${this.href}`);
+      });
+
+      query(fixture, "export-csv").click();
+      fixture.detectChanges();
+      expect(query<HTMLButtonElement>(fixture, "export-csv").disabled).toBe(true);
+      exportRequest(ctrl).flush(new Blob(["a,b"], { type: "text/csv" }));
+      await settle(fixture);
+
+      expect(names).toEqual(["survey-responses.csv|blob:csv"]);
+      expect(created).toHaveLength(1);
+      expect(revoke).toHaveBeenCalledWith("blob:csv");
+      expect(root(fixture).querySelector('[data-testid="export-error"]')).toBeNull();
+      expect(query<HTMLButtonElement>(fixture, "export-csv").disabled).toBe(false);
+    });
+
+    it("explains a 413 and downloads nothing", async () => {
+      const { fixture, ctrl } = await open(WITH_ROWS);
+      const create = vi.fn(() => "blob:never");
+      URL.createObjectURL = create;
+      query(fixture, "export-csv").click();
+      exportRequest(ctrl).flush(new Blob([JSON.stringify({ error: { code: "EXPORT_TOO_LARGE" } })]), { status: 413, statusText: "Payload Too Large" });
+      await settle(fixture);
+      expect(query(fixture, "export-error").textContent?.trim()).toBe(EXPORT_TOO_LARGE_MESSAGE);
+      expect(create).not.toHaveBeenCalled();
+      expect(query<HTMLButtonElement>(fixture, "export-csv").disabled).toBe(false);
+    });
+
+    it("shows the generic message for any other failure, and clears it on the next try", async () => {
+      const { fixture, ctrl } = await open(WITH_ROWS);
+      query(fixture, "export-csv").click();
+      exportRequest(ctrl).error(new ProgressEvent("error"));
+      await settle(fixture);
+      expect(query(fixture, "export-error").textContent?.trim()).toBe("Something went wrong. Try again.");
+      query(fixture, "export-csv").click();
+      fixture.detectChanges();
+      expect(root(fixture).querySelector('[data-testid="export-error"]')).toBeNull();
+      exportRequest(ctrl).error(new ProgressEvent("error"));
+      await settle(fixture);
+    });
+  });
+
+  it("tells the owner of a draft that the link works after publishing, once the link is copied", async () => {
+    const written: string[] = [];
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: (text: string) => { written.push(text); return Promise.resolve(); } }, configurable: true });
+    const { fixture } = await open(
+      { columns: [{ header: "Name", type: "SHORT_TEXT" }], rows: [], total: 0, page: 1, pageSize: 25, lastSubmittedAt: null },
+      { ...FORM, status: "DRAFT" },
+    );
+    expect(root(fixture).querySelector('[data-testid="draft-link-note"]')).toBeNull();
+    const copy = Array.from(root(fixture).querySelectorAll("button")).find((button) => button.textContent?.includes("Copy link"));
+    copy?.click();
+    await settle(fixture);
+    expect(written).toEqual([`${window.location.origin}/f/survey`]);
+    expect(query(fixture, "draft-link-note").textContent?.trim()).toBe(DRAFT_LINK_NOTE);
+  });
+
+  it("gives no draft note for a published form", async () => {
+    Object.defineProperty(navigator, "clipboard", { value: { writeText: () => Promise.resolve() }, configurable: true });
+    const { fixture } = await open({ columns: [], rows: [], total: 0, page: 1, pageSize: 25, lastSubmittedAt: null });
+    Array.from(root(fixture).querySelectorAll("button")).find((button) => button.textContent?.includes("Copy link"))?.click();
+    await settle(fixture);
+    expect(root(fixture).textContent).toContain("Copied");
+    expect(root(fixture).querySelector('[data-testid="draft-link-note"]')).toBeNull();
   });
 
   it("pages through the responses", async () => {
