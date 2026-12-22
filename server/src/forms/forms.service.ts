@@ -1,4 +1,5 @@
 import { FORM_LIMITS, DEFAULT_FORM_TITLE, DEFAULT_THANK_YOU_MESSAGE } from "../limits.js";
+import { isStorableText } from "../text.js";
 import type { FormsRepository } from "./forms.repository.js";
 import { duplicateIdIssues, publishIssues } from "./publish-checks.js";
 import {
@@ -55,7 +56,9 @@ export function nextRevision(previous: Date, now: Date): Date {
 }
 
 export function duplicateTitle(title: string): string {
-  return `Copy of ${title}`.slice(0, FORM_LIMITS.title);
+  const cut = `Copy of ${title}`.slice(0, FORM_LIMITS.title);
+  // A cut between the halves of an emoji would leave a lone surrogate, which the database cannot store.
+  return isStorableText(cut) ? cut : cut.slice(0, -1);
 }
 
 export function createFormsService(deps: FormsServiceDeps): FormsService {
@@ -108,11 +111,6 @@ export function createFormsService(deps: FormsServiceDeps): FormsService {
     },
 
     async update(userId, id, input) {
-      const issues = [...duplicateIdIssues(input.fields), ...(input.status === "PUBLISHED" ? publishIssues(input.fields) : [])];
-      if (issues.length > 0) {
-        return { kind: "invalid", issues };
-      }
-
       const result = await repository.withOwnedForm<UpdateFormResult>(userId, id, async (locked) => {
         // Ownership is established and the row is locked: only now may a canonical form be refused.
         if (locked.isCanonical && input.status !== "PUBLISHED") {
@@ -120,6 +118,11 @@ export function createFormsService(deps: FormsServiceDeps): FormsService {
         }
         if (input.updatedAt.getTime() !== locked.current.updatedAt.getTime()) {
           return { kind: "conflict" };
+        }
+        // Content checks come last, so a missing or foreign form is a 404 whatever the body holds.
+        const issues = [...duplicateIdIssues(input.fields), ...(input.status === "PUBLISHED" ? publishIssues(input.fields) : [])];
+        if (issues.length > 0) {
+          return { kind: "invalid", issues };
         }
         const known = new Set(locked.current.fields.map((field) => field.id));
         const unknownIds: Issue[] = input.fields.flatMap((field, index) =>

@@ -17,7 +17,8 @@ import {
   type SavedForm,
   type TestUser,
 } from "../testing/api-harness.js";
-import { createSideClient, delay } from "../testing/seed-harness.js";
+import { waitUntilBlockedBy } from "../testing/lock-wait.js";
+import { createSideClient } from "../testing/seed-harness.js";
 import { readTestEnv } from "../testing/test-database.js";
 import { DEMO_EMAIL } from "../seed/fixtures.js";
 import { hashSessionToken, generateSessionToken, newSessionTimes } from "../auth/session.js";
@@ -416,6 +417,37 @@ describe("PUT /api/forms/:id", () => {
       expect(saved.status).toBe("DRAFT");
     });
 
+    it("saves a draft with an empty option, which is how every new choice block starts", async () => {
+      await twoUsers();
+      const form = await createForm(api, alice);
+      const saved = await saveForm(api, alice, form, {
+        fields: [{ type: "DROPDOWN", label: "", required: false, options: [""] }, { type: "CHECKBOXES", label: "Tags", required: false, options: ["a", ""] }],
+      });
+      expect(saved.fields.map((field) => field.options)).toEqual([[""], ["a", ""]]);
+    });
+
+    it("answers 404 for a missing or foreign form whatever its content, and 409 before 400 on an owned one", async () => {
+      await twoUsers();
+      const theirs = await createForm(api, bob);
+      const invalid = { status: "PUBLISHED", fields: [textField("")] };
+      const duplicateIds = { fields: [{ id: randomUUID(), type: "SHORT_TEXT", label: "x", required: false }, { id: "00000000-0000-4000-8000-000000000000", type: "SHORT_TEXT", label: "y", required: false }] };
+
+      for (const changes of [invalid, duplicateIds]) {
+        const foreign = await api.put(`/api/forms/${theirs.id}`, alice).send(updateBody(theirs, changes));
+        const missing = await api.put(`/api/forms/${randomUUID()}`, alice).send(updateBody(theirs, changes));
+        expect(foreign.status).toBe(404);
+        expect(missing.status).toBe(404);
+        expect(foreign.body).toEqual(missing.body);
+      }
+
+      const mine = await createForm(api, alice);
+      const stale = await saveForm(api, alice, mine, { title: "Moved on" });
+      const response = await api.put(`/api/forms/${mine.id}`, alice).send(updateBody(mine, invalid));
+      expect(mine.updatedAt).not.toBe(stale.updatedAt);
+      expect(response.status).toBe(409);
+      expect(response.body.error.code).toBe("FORM_CONFLICT");
+    });
+
     it("checks every save of a form that stays published", async () => {
       await twoUsers();
       const form = await createForm(api, alice);
@@ -572,19 +604,6 @@ describe("canonical forms", () => {
 });
 
 describe("the form row lock", () => {
-  async function waitForLockWait(side: ReturnType<typeof createSideClient>): Promise<void> {
-    for (let i = 0; i < 100; i += 1) {
-      const result = await side.query<{ waiting: string }>(
-        `SELECT count(*)::text AS waiting FROM pg_stat_activity WHERE wait_event_type = 'Lock' AND datname = current_database()`,
-      );
-      if (Number(result.rows[0]?.waiting ?? "0") > 0) {
-        return;
-      }
-      await delay(50);
-    }
-    throw new Error("no connection waited on a lock");
-  }
-
   it("makes a PUT wait behind a transaction that holds FOR SHARE on the form, then succeed", async () => {
     await twoUsers();
     const form = await createForm(api, alice);
@@ -594,7 +613,8 @@ describe("the form row lock", () => {
       await side.query("BEGIN");
       await side.query(`SELECT "id" FROM "Form" WHERE "id" = $1::uuid FOR SHARE`, [form.id]);
       const pending = api.put(`/api/forms/${form.id}`, alice).send(updateBody(form, { title: "After the share lock" })).then((r) => r);
-      await waitForLockWait(side);
+      // Fails unless the PUT's own FOR UPDATE statement is blocked by this transaction.
+      await waitUntilBlockedBy(side, "FOR UPDATE");
       await side.query("COMMIT");
       const response = await pending;
       expect(response.status).toBe(200);

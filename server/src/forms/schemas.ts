@@ -1,20 +1,21 @@
 import { z } from "zod";
 import { fieldTypeRules, FIELD_TYPES, type FieldType } from "../field-types.js";
 import { FORM_LIMITS } from "../limits.js";
+import { isStorableText, storableString } from "../text.js";
 import type { FieldInput, FormUpdateInput } from "./types.js";
 
 // Request schemas for the forms routes. Strict objects: an unknown key is a validation failure.
 
-const nullableText = (max: number) => z.string().max(max).nullable().optional();
+const nullableText = (max: number) => storableString(max).nullable().optional();
 
 const fieldSchema = z
   .strictObject({
     id: z.guid().optional(),
     type: z.enum(FIELD_TYPES),
-    label: z.string().max(FORM_LIMITS.label),
+    label: storableString(FORM_LIMITS.label),
     placeholder: nullableText(FORM_LIMITS.placeholder),
     required: z.boolean(),
-    options: z.array(z.string().max(FORM_LIMITS.option)).max(FORM_LIMITS.maxOptions).nullable().optional(),
+    options: z.array(storableString(FORM_LIMITS.option)).max(FORM_LIMITS.maxOptions).nullable().optional(),
   })
   .superRefine((field, ctx) => {
     const rules = fieldTypeRules(field.type);
@@ -50,7 +51,7 @@ function normalizeField(
   return normalized;
 }
 
-const titleSchema = z.string().trim().min(1).max(FORM_LIMITS.title);
+const titleSchema = z.string().trim().min(1).max(FORM_LIMITS.title).refine(isStorableText);
 
 export const createFormSchema = z.strictObject({ title: titleSchema.optional() });
 export type CreateFormInput = z.infer<typeof createFormSchema>;
@@ -59,7 +60,7 @@ export const updateFormSchema = z
   .strictObject({
     title: titleSchema,
     description: nullableText(FORM_LIMITS.description),
-    thankYouMessage: z.string().max(FORM_LIMITS.thankYouMessage),
+    thankYouMessage: storableString(FORM_LIMITS.thankYouMessage),
     status: z.enum(["DRAFT", "PUBLISHED"]),
     updatedAt: z.iso.datetime().transform((value) => new Date(value)),
     fields: z.array(fieldSchema).max(FORM_LIMITS.maxFields),

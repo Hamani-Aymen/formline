@@ -1,5 +1,5 @@
 import { Prisma, type PrismaClient } from "../../generated/prisma/client.js";
-import { isUniqueViolation } from "../db-errors.js";
+import { isUniqueViolationOn } from "../db-errors.js";
 import type { FieldInput, FieldRecord, FormRecord, FormReplacement, FormSummary, NewFormSpec } from "./types.js";
 
 // Prisma access for forms. Every method takes the owner's `userId`: there is no unscoped lookup,
@@ -34,6 +34,8 @@ export interface FormsRepository {
    */
   withOwnedForm<T>(userId: string, id: string, work: (form: LockedForm) => Promise<T>): Promise<OwnedFormResult<T>>;
 }
+
+const SLUG_CONSTRAINT = "FormSlug_slug_key";
 
 const FORM_SELECT = {
   id: true,
@@ -135,9 +137,12 @@ async function replaceForm(tx: Tx, formId: string, next: FormReplacement): Promi
 }
 
 export function createPrismaFormsRepository(prisma: PrismaClient): FormsRepository {
-  /** A unique violation is a taken slug only when the slug really exists now (plan section 3). */
+  /**
+   * A taken slug is a unique violation on `FormSlug_slug_key` and nothing else, confirmed by a
+   * lookup that the slug exists now (plan section 3). Any other error is not a slug collision.
+   */
   async function isTakenSlug(err: unknown, slug: string): Promise<boolean> {
-    if (!isUniqueViolation(err)) {
+    if (!isUniqueViolationOn(err, SLUG_CONSTRAINT)) {
       return false;
     }
     const existing = await prisma.formSlug.findUnique({ where: { slug }, select: { id: true } });
