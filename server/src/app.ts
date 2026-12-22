@@ -49,6 +49,8 @@ export interface AppOptions {
   authService?: AuthService;
   /** Directory of the built Angular app. When set, it is served with an SPA fallback. */
   staticDir?: string;
+  /** Test-only: replaces the 25 MiB cap on a CSV export so the refusal can be reached with a few rows. */
+  exportLimitBytes?: number;
 }
 
 // D13: scripts from the same origin only, inline styles allowed (Angular injects component styles).
@@ -176,7 +178,14 @@ export function createApp(prisma: PrismaClient, env: Env, options: AppOptions): 
   app.use("/api/forms", createFormsRouter({ service: formsService, env, store, now }));
   app.use(
     "/api/forms",
-    createResponsesRouter({ service: createResponsesService(createPrismaResponsesRepository(prisma)), env, store, now }),
+    createResponsesRouter({
+      service: createResponsesService(createPrismaResponsesRepository(prisma), {
+        ...(options.exportLimitBytes === undefined ? {} : { exportLimitBytes: options.exportLimitBytes }),
+      }),
+      env,
+      store,
+      now,
+    }),
   );
   app.use(
     "/api/public/forms",
