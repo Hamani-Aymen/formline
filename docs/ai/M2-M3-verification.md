@@ -96,6 +96,6 @@ Expected peak memory per export, an estimate and not measured: one parsed batch 
 
 ## Copy awaiting owner confirmation
 
-"This form is not available.", the session-ended message and its notes ("You are still signed out.", "Cannot reach the server. Try again in a moment.", "This whole number is too large. Enter a smaller whole number." (approved), "A different account is signed in now. Sign in with the account that owns this form, then try again."), "This form has too many responses to export as one file." (the server message reused on the Responses page), the builder status and error messages, the UTC date format,
+"This form is not available.", the session-ended message and its notes ("You are still signed out.", "Cannot reach the server. Try again in a moment.", "A different account is signed in now. Sign in with the account that owns this form, then try again."), "This form has too many responses to export as one file." (the server message reused on the Responses page), the builder status and error messages, the UTC date format,
 block hints, a choice block starting with one empty option, and the "Required" and
 "Thank-you message" labels.
