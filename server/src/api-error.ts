@@ -8,6 +8,7 @@ export type ApiErrorCode =
   | "ORIGIN_NOT_ALLOWED"
   | "CLIENT_HEADER_REQUIRED"
   | "CANONICAL_FORM_PROTECTED"
+  | "FORM_CONFLICT"
   | "PAYLOAD_TOO_LARGE"
   | "BAD_REQUEST"
   | "UNSUPPORTED_MEDIA_TYPE"
@@ -23,6 +24,7 @@ const MESSAGES: Readonly<Record<ApiErrorCode, string>> = {
   ORIGIN_NOT_ALLOWED: "The request origin is not allowed.",
   CLIENT_HEADER_REQUIRED: "A required client header is missing.",
   CANONICAL_FORM_PROTECTED: "This form is protected and cannot be changed this way.",
+  FORM_CONFLICT: "The form was saved since the version you sent was loaded.",
   PAYLOAD_TOO_LARGE: "The request body is too large.",
   BAD_REQUEST: "The request could not be understood.",
   UNSUPPORTED_MEDIA_TYPE: "The request encoding is not supported.",
