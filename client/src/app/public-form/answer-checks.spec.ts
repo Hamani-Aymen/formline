@@ -66,6 +66,18 @@ describe("checkAnswers", () => {
     expect(checkAnswers(fields, { a: "Infinity", b: 9 }).errors).toEqual({ a: ANSWER_MESSAGES.number, b: ANSWER_MESSAGES.rating });
   });
 
+  it("rejects a whole number outside the safe-integer range, typed or numeric, and keeps the boundary and fractions", () => {
+    const fields = [field("a", "NUMBER")];
+    for (const accepted of ["9007199254740991", "-9007199254740991", "-0.5", "1.5", "0.1", "1e-7"]) {
+      expect(checkAnswers(fields, { a: accepted }), accepted).toEqual({ answers: { a: Number(accepted) }, errors: {} });
+    }
+    expect(checkAnswers(fields, { a: Number.MAX_SAFE_INTEGER }).errors).toEqual({});
+    for (const rejected of ["9007199254740992", "-9007199254740992", "1e21", "123456789012345678901234567890"]) {
+      expect(checkAnswers(fields, { a: rejected }), rejected).toEqual({ answers: {}, errors: { a: ANSWER_MESSAGES.number } });
+    }
+    expect(checkAnswers(fields, { a: Number.MAX_SAFE_INTEGER + 1 }).errors).toEqual({ a: ANSWER_MESSAGES.number });
+  });
+
   it("never asks for an answer to a heading", () => {
     expect(checkAnswers([field("h", "HEADING", { required: true })], {})).toEqual({ answers: {}, errors: {} });
   });

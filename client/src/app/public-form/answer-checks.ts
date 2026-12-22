@@ -63,15 +63,20 @@ function checkEmail(draft: DraftValue | undefined): Outcome {
   return EMAIL_PATTERN.test(trimmed) ? { answer: trimmed } : { error: ANSWER_MESSAGES.email };
 }
 
+/** Mirrors the server: finite, and a whole number must be a safe integer so the stored value is the one typed. */
+function isAcceptableNumber(value: number): boolean {
+  return Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value));
+}
+
 function checkNumber(draft: DraftValue | undefined): Outcome {
   if (typeof draft === "number") {
-    return Number.isFinite(draft) ? { answer: draft } : { error: ANSWER_MESSAGES.number };
+    return isAcceptableNumber(draft) ? { answer: draft } : { error: ANSWER_MESSAGES.number };
   }
   if (typeof draft !== "string" || draft.trim() === "") {
     return { empty: true };
   }
   const value = Number(draft.trim());
-  return Number.isFinite(value) ? { answer: value } : { error: ANSWER_MESSAGES.number };
+  return isAcceptableNumber(value) ? { answer: value } : { error: ANSWER_MESSAGES.number };
 }
 
 function checkOne(draft: DraftValue | undefined, options: readonly string[]): Outcome {
