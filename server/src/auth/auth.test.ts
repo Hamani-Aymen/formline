@@ -139,6 +139,27 @@ describe("POST /api/auth/register", () => {
     expect(await prisma.user.count({ where: { email } })).toBe(0);
   });
 
+  it.each([
+    ["a NUL character", "Ada\u0000Lovelace"],
+    ["a lone high surrogate", "Ada\uD83D"],
+    ["a lone low surrogate", "\uDE00Ada"],
+  ])("rejects a name with %s as FIELD_INVALID and creates nothing", async (_label, name) => {
+    const email = uniqueEmail();
+    const response = await post(makeApp(), "/api/auth/register").send({ name, email, password: PASSWORD });
+    expect(response.status).toBe(400);
+    expect(response.body.error.code).toBe("VALIDATION_FAILED");
+    expect(response.body.error.details.fields).toEqual([{ path: "name", code: "FIELD_INVALID" }]);
+    expect(await prisma.user.count({ where: { email } })).toBe(0);
+  });
+
+  it("stores a name with an emoji (a valid surrogate pair) unchanged", async () => {
+    const email = uniqueEmail();
+    const response = await post(makeApp(), "/api/auth/register").send({ name: "Ada 😀", email, password: PASSWORD });
+    expect(response.status).toBe(201);
+    expect(response.body.user.name).toBe("Ada 😀");
+    expect((await prisma.user.findUnique({ where: { email } }))?.name).toBe("Ada 😀");
+  });
+
   it("returns VALIDATION_FAILED field issues without echoing values", async () => {
     const response = await post(makeApp(), "/api/auth/register").send({ name: "", email: "not-an-email", password: PASSWORD });
     expect(response.status).toBe(400);

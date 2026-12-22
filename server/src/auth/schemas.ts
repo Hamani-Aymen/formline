@@ -1,4 +1,5 @@
 import { z } from "zod";
+import { isStorableText } from "../text.js";
 
 // `parseBody` and the field issue codes moved to `src/validation.ts` so other modules can use
 // them without importing from `auth/`. They are re-exported here, unchanged.
@@ -12,7 +13,7 @@ export const loginSchema = z.object({
 });
 
 export const registerSchema = z.object({
-  name: z.string().trim().min(1).max(100),
+  name: z.string().trim().min(1).max(100).refine(isStorableText),
   email,
   password: z.string(),
 });
