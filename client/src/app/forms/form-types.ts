@@ -62,6 +62,9 @@ export function isAnswerable(type: FieldType): boolean {
   return type !== "HEADING";
 }
 
+/** Shown after a draft's link is copied: the link exists but nobody can fill the form yet. */
+export const DRAFT_LINK_NOTE = "This form is a draft. Its public link will work after you publish it.";
+
 /** The public URL of a form. Same origin as the app. */
 export function publicFormPath(slug: string): string {
   return `/f/${slug}`;

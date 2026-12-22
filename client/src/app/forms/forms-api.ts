@@ -1,7 +1,14 @@
-import { HttpClient } from "@angular/common/http";
+import { HttpClient, HttpContext } from "@angular/common/http";
 import { Injectable, inject } from "@angular/core";
 import { firstValueFrom } from "rxjs";
+import { SKIP_SIGNED_OUT_REDIRECT } from "../auth/auth.service";
 import type { FieldType, Form, FormStatus, FormSummary } from "./form-types";
+
+/**
+ * A builder save that answers 401 must not send the user to the sign-in page: that would throw
+ * away the edits on screen. The builder keeps them and says the session ended.
+ */
+const KEEP_PAGE_ON_401 = new HttpContext().set(SKIP_SIGNED_OUT_REDIRECT, true);
 
 /** The body of `PUT /api/forms/:id`. A new field has no `id`; `order` is the array position. */
 export interface UpdateFormBody {
@@ -42,7 +49,7 @@ export class FormsApi {
   }
 
   async save(id: string, body: UpdateFormBody): Promise<Form> {
-    const response = await firstValueFrom(this.http.put<{ form: Form }>(`/api/forms/${id}`, body));
+    const response = await firstValueFrom(this.http.put<{ form: Form }>(`/api/forms/${id}`, body, { context: KEEP_PAGE_ON_401 }));
     return response.form;
   }
 
