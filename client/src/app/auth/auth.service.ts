@@ -9,6 +9,9 @@ export const SKIP_SIGNED_OUT_REDIRECT = new HttpContextToken<boolean>(() => fals
 /** The startup `/me` call is abandoned after this long so the app always finishes bootstrapping. */
 export const STARTUP_TIMEOUT_MS = 8000;
 
+/** The answer to `verifySession`: the session works, it ended, or the server could not be asked. */
+export type SessionCheck = "active" | "signed-out" | "unreachable";
+
 interface UserResponse {
   user: ApiUser;
 }
@@ -72,6 +75,19 @@ export class AuthService {
     await firstValueFrom(this.http.post<void>("/api/auth/logout", {}, { context: NO_REDIRECT }));
     this.setUser(null);
     this.initFailed.set(false);
+  }
+
+  /**
+   * Asks the server whether the session cookie is still valid, without touching the signed-in
+   * state or redirecting. For a page that holds unsaved work and must decide what to do itself.
+   */
+  async verifySession(): Promise<SessionCheck> {
+    try {
+      await firstValueFrom(this.http.get<UserResponse>("/api/auth/me", { context: NO_REDIRECT }).pipe(timeout(STARTUP_TIMEOUT_MS)));
+      return "active";
+    } catch (error) {
+      return error instanceof HttpErrorResponse && error.status === 401 ? "signed-out" : "unreachable";
+    }
   }
 
   /** Identifies the current sign-in. A request captures it when sent; see `clearUser`. */
