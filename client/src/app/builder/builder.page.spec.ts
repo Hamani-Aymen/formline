@@ -339,6 +339,55 @@ describe("BuilderPage", () => {
     prompt.mockRestore();
   });
 
+  it("goes back to a draft when the server refuses a publish, so the other edits still save", async () => {
+    const { fixture, ctrl } = await open(form());
+    query(fixture, '[data-testid="publish"]').click();
+    await flushMicrotasks();
+    expectSave(ctrl).flush(
+      { error: { code: "VALIDATION_FAILED", details: { fields: [{ path: "fields", code: "FORM_TOO_LARGE" }] } } },
+      { status: 400, statusText: "Bad Request" },
+    );
+    await flushMicrotasks();
+    fixture.detectChanges();
+    expect(query(fixture, '[data-testid="publish-problems"]').textContent).toContain("too large");
+    expect(root(fixture).textContent).not.toContain("Copy public link");
+
+    typeInto(fixture, "#form-description", "Still a draft");
+    await advance(AUTOSAVE_DELAY_MS);
+    const request = expectSave(ctrl);
+    expect(request.request.body).toMatchObject({ status: "DRAFT", description: "Still a draft" });
+    request.flush({ form: savedForm(form({ description: "Still a draft" })) });
+    await flushMicrotasks();
+    fixture.detectChanges();
+    expect(status(fixture)).toBe("Saved");
+  });
+
+  it("asks before leaving when an invalid edit has not reached its autosave yet", async () => {
+    const { fixture } = await open(form());
+    const page = fixture.componentInstance;
+    typeInto(fixture, "#form-description", "Valid change");
+    expect(page.hasStrandedEdits()).toBe(false);
+    typeInto(fixture, "#form-title", "");
+    expect(status(fixture)).toBe("Unsaved changes");
+    expect(page.hasStrandedEdits()).toBe(true);
+    await advance(AUTOSAVE_DELAY_MS);
+    expect(page.hasStrandedEdits()).toBe(true);
+  });
+
+  it("protects edits on screen after the form was deleted elsewhere", async () => {
+    const { fixture, ctrl } = await open(form());
+    typeInto(fixture, "#form-title", "Edit");
+    await advance(AUTOSAVE_DELAY_MS);
+    expectSave(ctrl).flush({ error: { code: "NOT_FOUND" } }, { status: 404, statusText: "Not Found" });
+    await flushMicrotasks();
+    fixture.detectChanges();
+    expect(root(fixture).textContent).toContain("This form no longer exists.");
+    expect(fixture.componentInstance.hasStrandedEdits()).toBe(true);
+    const event = new Event("beforeunload", { cancelable: true });
+    window.dispatchEvent(event);
+    expect(event.defaultPrevented).toBe(true);
+  });
+
   it("warns before the tab closes while a change is unsaved, and not when everything is saved", async () => {
     const { fixture, ctrl } = await open(form());
     const closing = (): Event => {

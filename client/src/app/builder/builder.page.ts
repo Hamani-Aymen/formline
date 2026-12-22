@@ -41,7 +41,7 @@ export const SAVE_STATUS_TEXT: Readonly<Record<SaveStatus, string>> = {
 /** The save states in which the queue is stopped: nothing is sent until the user reloads or retries. */
 const HALTED: ReadonlySet<SaveStatus> = new Set<SaveStatus>(["conflict", "error", "gone"]);
 /** States in which edits are on screen but will not be sent by themselves, so leaving would discard them. */
-const STRANDED: ReadonlySet<SaveStatus> = new Set<SaveStatus>(["blocked", "error", "conflict", "too-large"]);
+const STRANDED: ReadonlySet<SaveStatus> = new Set<SaveStatus>(["blocked", "error", "conflict", "too-large", "gone"]);
 /** States in which a closing tab would lose something: stranded edits plus a save that has not finished. */
 const UNFINISHED: ReadonlySet<SaveStatus> = new Set<SaveStatus>([...STRANDED, "unsaved", "saving"]);
 
@@ -327,6 +327,8 @@ export class BuilderPage implements OnDestroy {
   protected readonly savedStatus = signal<FormStatus>("DRAFT");
   /** Set when Publish was refused; the list then follows the edits until the form is published. */
   private readonly publishAttempted = signal(false);
+  /** Why the server refused the last publish, for a refusal the local checks did not predict. */
+  private readonly publishRefusal = signal<string[]>([]);
   protected readonly slug = signal("");
   protected readonly isCanonical = signal(false);
   protected readonly status = signal<SaveStatus>("saved");
@@ -339,7 +341,7 @@ export class BuilderPage implements OnDestroy {
 
   protected readonly halted = computed(() => HALTED.has(this.status()));
   protected readonly publishProblemMessages = computed(() =>
-    this.publishAttempted() && this.savedStatus() === "DRAFT" ? this.currentProblems() : [],
+    this.publishAttempted() && this.savedStatus() === "DRAFT" ? this.listPublishProblems() : [],
   );
   protected readonly statusText = computed(() => SAVE_STATUS_TEXT[this.status()]);
   protected readonly atFieldLimit = computed(() => this.state().fields.length >= MAX_FIELDS);
@@ -376,7 +378,9 @@ export class BuilderPage implements OnDestroy {
 
   /** True when leaving the page would discard edits that nothing is going to send. */
   hasStrandedEdits(): boolean {
-    return STRANDED.has(this.status());
+    const status = this.status();
+    // An invalid edit stays "unsaved" until the autosave runs and refuses it, so check it now.
+    return STRANDED.has(status) || (status === "unsaved" && this.blockingProblems().length > 0);
   }
 
   @HostListener("window:beforeunload", ["$event"])
@@ -552,6 +556,7 @@ export class BuilderPage implements OnDestroy {
     if (this.halted()) {
       return;
     }
+    this.publishRefusal.set([]);
     if (this.currentProblems().length > 0) {
       this.publishAttempted.set(true);
       return;
@@ -606,6 +611,11 @@ export class BuilderPage implements OnDestroy {
     this.saveNow();
   }
 
+  private listPublishProblems(): string[] {
+    const local = this.currentProblems();
+    return local.length > 0 ? local : this.publishRefusal();
+  }
+
   /** Problems that stop a save: a blank title always, and the publish checks while the form is published. */
   private currentProblems(): string[] {
     const state = this.state();
@@ -649,15 +659,26 @@ export class BuilderPage implements OnDestroy {
       this.status.set(this.version === sentVersion ? "saved" : "unsaved");
       return "ok";
     } catch (error) {
-      return this.handleSaveFailure(readApiFailure(error));
+      return this.handleSaveFailure(readApiFailure(error), sent.status);
     }
   }
 
-  private handleSaveFailure(failure: ApiFailure): SendResult {
+  private handleSaveFailure(failure: ApiFailure, sentStatus: FormStatus): SendResult {
     switch (failure.code) {
       case "VALIDATION_FAILED": {
-        // Not a halt: the next edit that fixes the listed problems saves everything.
         const messages = failure.fields.map(describeServerIssue);
+        if (sentStatus === "PUBLISHED" && this.savedStatus() === "DRAFT") {
+          // The publish was refused. Go back to the draft, or every later save would be a refused
+          // publish too and the other edits could never be saved.
+          this.state.update((current) => ({ ...current, status: "DRAFT" }));
+          this.publishRefusal.set(messages.length > 0 ? messages : [GENERIC_MESSAGE]);
+          this.publishAttempted.set(true);
+          this.blockedMessages.set([]);
+          this.status.set("unsaved");
+          this.scheduleSave();
+          return "ok";
+        }
+        // Not a halt: the next edit that fixes the listed problems saves everything.
         this.blockedMessages.set(messages.length > 0 ? messages : [GENERIC_MESSAGE]);
         this.status.set("blocked");
         return "ok";
