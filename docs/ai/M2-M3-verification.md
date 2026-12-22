@@ -15,10 +15,10 @@ Only results actually observed are recorded here.
 | `npx eslint src --max-warnings=0` | `client/` | exit 0 |
 | `npx tsc -p tsconfig.app.json --noEmit` | `client/` | no errors printed |
 | `npx tsc -p tsconfig.spec.json --noEmit` | `client/` | no errors printed |
-| `npx ng test --watch=false` | `client/` | 16 files, 189 tests passed |
-| `npx ng build` (production) | `client/` | succeeded; initial total 342.36 kB raw, 87.99 kB transfer |
+| `npx ng test --watch=false` | `client/` | 16 files, 190 tests passed |
+| `npx ng build` (production) | `client/` | succeeded; initial total 342.40 kB raw, 88.01 kB transfer |
+| `npx ng build --configuration development` | `client/` | succeeded |
 
-`npx ng build --configuration development` was run in an earlier round and not re-run after the review-round-4 changes.
 
 Server tests run against the `formline_test` database through supertest. They cover:
 forms CRUD, ownership (404 for missing and for another user's form), canonical protection
@@ -78,7 +78,7 @@ Open and awaiting owner decisions: see the final report of the review round.
 | F-75 blob URL revoked at once | Plausible browser risk, not provable in a unit test | The anchor is attached to the page for the click and removed; the URL is revoked 30 s later. | Unit test: revoke is not called right after the click, and is called when the deferred callback runs. **The real download is not verified in a browser.** |
 | F-76 export snapshot test | Confirmed: the old gated test covered `page()` only | New test pauses between batches, renames the field, adds a newer and an older response, and checks the export saw the original 5 rows and `total`. | Fails when the isolation level is changed to READ COMMITTED (checked, then restored). The first version of this test did not fail under READ COMMITTED because a new response is newer than the cursor; it was strengthened with the older row. |
 | F-78 SPEC narrower than the code | Confirmed | SPEC now says a leading tab, CR or LF is always prefixed. | none (wording) |
-| F-77 unsafe-number message | Open: wording needs the owner's choice. | none | none |
+| F-77 unsafe-number message | Confirmed (a safe-looking number was told "Enter a number."). Wording approved by the owner. | A whole number that fails `Number.isSafeInteger` shows "This whole number is too large. Enter a smaller whole number."; text that is not a finite number keeps "Enter a number." (client only; the server code is `FIELD_INVALID` either way). | `answer-checks.spec.ts`: typed and numeric unsafe values get the new message; `twelve`, `1,5`, `12abc`, `Infinity`, `NaN`, `1e999` keep the old one. |
 
 Expected peak memory per export, an estimate and not measured: one parsed batch (up to about 4 MiB of JSON text, so roughly 10 to 20 MiB as objects; a single row can be about 3.5 MiB of text) plus the output so far (at most 25 MiB), about 50 MiB worst case. Concurrent exports add up, each holds a database connection for up to 60 seconds, and there is no per-user limit on them.
 ## Not verified
@@ -91,12 +91,11 @@ Expected peak memory per export, an estimate and not measured: one parsed batch 
 - Opening the CSV in Excel, LibreOffice or Google Sheets: not tried. The formula and semicolon handling is tested on the file text only.
 - Session-ended state: tested with the Angular test harness only, not with a real expired cookie in a browser.
 - The CSV download button: the browser download itself (file name, blob URL lifetime) was not tried in a real browser.
-- A refused whole number on the public form shows "Enter a number." (existing copy), which does not say the number is too large (F-77, wording awaiting the owner).
 - Open, low risk, not addressed in this round: a duplicate-title read race, the policy for malformed history in stored snapshots, email parity, no per-user form cap, the stale status table in `README.md`, the Render proxy IP for the rate limiter, and a real-browser check of the leave warning.
 - Visual design of the builder, dashboard, public form and responses pages: not reviewed in a browser.
 
 ## Copy awaiting owner confirmation
 
-"This form is not available.", the session-ended message and its notes ("You are still signed out.", "Cannot reach the server. Try again in a moment.", "A different account is signed in now. Sign in with the account that owns this form, then try again."), "This form has too many responses to export as one file." (the server message reused on the Responses page), the builder status and error messages, the UTC date format,
+"This form is not available.", the session-ended message and its notes ("You are still signed out.", "Cannot reach the server. Try again in a moment.", "This whole number is too large. Enter a smaller whole number." (approved), "A different account is signed in now. Sign in with the account that owns this form, then try again."), "This form has too many responses to export as one file." (the server message reused on the Responses page), the builder status and error messages, the UTC date format,
 block hints, a choice block starting with one empty option, and the "Required" and
 "Thank-you message" labels.

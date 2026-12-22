@@ -73,9 +73,20 @@ describe("checkAnswers", () => {
     }
     expect(checkAnswers(fields, { a: Number.MAX_SAFE_INTEGER }).errors).toEqual({});
     for (const rejected of ["9007199254740992", "-9007199254740992", "1e21", "123456789012345678901234567890"]) {
-      expect(checkAnswers(fields, { a: rejected }), rejected).toEqual({ answers: {}, errors: { a: ANSWER_MESSAGES.number } });
+      expect(checkAnswers(fields, { a: rejected }), rejected).toEqual({ answers: {}, errors: { a: ANSWER_MESSAGES.unsafeInteger } });
     }
-    expect(checkAnswers(fields, { a: Number.MAX_SAFE_INTEGER + 1 }).errors).toEqual({ a: ANSWER_MESSAGES.number });
+    expect(checkAnswers(fields, { a: Number.MAX_SAFE_INTEGER + 1 }).errors).toEqual({ a: ANSWER_MESSAGES.unsafeInteger });
+  });
+
+  it("uses its own wording for a too-large whole number and keeps \"Enter a number.\" for text that is not a number", () => {
+    const fields = [field("a", "NUMBER")];
+    expect(ANSWER_MESSAGES.unsafeInteger).toBe("This whole number is too large. Enter a smaller whole number.");
+    for (const notANumber of ["twelve", "1,5", "12abc", "Infinity", "-Infinity", "NaN", "0x", "1e999"]) {
+      expect(checkAnswers(fields, { a: notANumber }).errors, notANumber).toEqual({ a: ANSWER_MESSAGES.number });
+    }
+    expect(checkAnswers(fields, { a: Number.POSITIVE_INFINITY }).errors).toEqual({ a: ANSWER_MESSAGES.number });
+    expect(checkAnswers(fields, { a: Number.NaN }).errors).toEqual({ a: ANSWER_MESSAGES.number });
+    expect(checkAnswers(fields, { a: "9007199254740992" }).errors).toEqual({ a: ANSWER_MESSAGES.unsafeInteger });
   });
 
   it("never asks for an answer to a heading", () => {

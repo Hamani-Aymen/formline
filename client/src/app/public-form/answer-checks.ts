@@ -33,6 +33,7 @@ export const ANSWER_MESSAGES = {
   required: "This field is required.",
   email: "Enter a valid email address.",
   number: "Enter a number.",
+  unsafeInteger: "This whole number is too large. Enter a smaller whole number.",
   choice: "Choose one of the options.",
   rating: "Choose a rating from 1 to 5.",
 } as const;
@@ -63,20 +64,25 @@ function checkEmail(draft: DraftValue | undefined): Outcome {
   return EMAIL_PATTERN.test(trimmed) ? { answer: trimmed } : { error: ANSWER_MESSAGES.email };
 }
 
-/** Mirrors the server: finite, and a whole number must be a safe integer so the stored value is the one typed. */
-function isAcceptableNumber(value: number): boolean {
-  return Number.isFinite(value) && (!Number.isInteger(value) || Number.isSafeInteger(value));
+/**
+ * Mirrors the server: finite, and a whole number must be a safe integer so the stored value is the one typed.
+ * Text that is not a finite number gets the "Enter a number." message; a whole number that is too large gets its own.
+ */
+function judgeNumber(value: number): Outcome {
+  if (!Number.isFinite(value)) {
+    return { error: ANSWER_MESSAGES.number };
+  }
+  return Number.isInteger(value) && !Number.isSafeInteger(value) ? { error: ANSWER_MESSAGES.unsafeInteger } : { answer: value };
 }
 
 function checkNumber(draft: DraftValue | undefined): Outcome {
   if (typeof draft === "number") {
-    return isAcceptableNumber(draft) ? { answer: draft } : { error: ANSWER_MESSAGES.number };
+    return judgeNumber(draft);
   }
   if (typeof draft !== "string" || draft.trim() === "") {
     return { empty: true };
   }
-  const value = Number(draft.trim());
-  return isAcceptableNumber(value) ? { answer: value } : { error: ANSWER_MESSAGES.number };
+  return judgeNumber(Number(draft.trim()));
 }
 
 function checkOne(draft: DraftValue | undefined, options: readonly string[]): Outcome {
