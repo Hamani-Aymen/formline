@@ -14,7 +14,17 @@ import { createPrismaUserRepository } from "./auth/user.repository.js";
 import { trustProxySetting, type Env } from "./env.js";
 import { errorHandler } from "./error-handler.js";
 import { clientHeaderGuard, noStore, originGuard } from "./guards.js";
+import { createPrismaFormsRepository } from "./forms/forms.repository.js";
+import { createFormsService } from "./forms/forms.service.js";
+import { createFormsRouter } from "./forms/routes.js";
+import { createPrismaPublicFormsRepository } from "./public-forms/public-forms.repository.js";
+import { createPublicFormsService } from "./public-forms/public-forms.service.js";
+import type { PublicRateLimitOptions } from "./public-forms/rate-limits.js";
+import { createPublicFormsRouter } from "./public-forms/routes.js";
 import { requestId } from "./request-id.js";
+import { createPrismaResponsesRepository } from "./responses/responses.repository.js";
+import { createResponsesService } from "./responses/responses.service.js";
+import { createResponsesRouter } from "./responses/routes.js";
 
 export const HEALTH_TIMEOUT_MS = 4000;
 
@@ -31,10 +41,16 @@ export interface AppOptions {
   wrapSessionStore?: (store: SessionStore) => SessionStore;
   /** Test-only limiter thresholds; defaults are the SPEC values. */
   rateLimits?: RateLimitOptions;
+  /** Test-only limiter thresholds for the public routes; defaults are 60 GET and 10 POST per minute per IP. */
+  publicRateLimits?: PublicRateLimitOptions;
+  /** Test-only: replaces the random slug suffix so a collision can be forced. */
+  slugSuffix?: () => string;
   /** Test-only: replaces the database-backed auth use cases so HTTP behaviour can be tested without a database. */
   authService?: AuthService;
   /** Directory of the built Angular app. When set, it is served with an SPA fallback. */
   staticDir?: string;
+  /** Test-only: replaces the 25 MiB cap on a CSV export so the refusal can be reached with a few rows. */
+  exportLimitBytes?: number;
 }
 
 // D13: scripts from the same origin only, inline styles allowed (Angular injects component styles).
@@ -152,6 +168,31 @@ export function createApp(prisma: PrismaClient, env: Env, options: AppOptions): 
   app.use(
     "/api/auth",
     createAuthRouter({ service: authService, env, store, now, rateLimits: options.rateLimits ?? {} }),
+  );
+
+  const formsService = createFormsService({
+    repository: createPrismaFormsRepository(prisma),
+    now,
+    ...(options.slugSuffix === undefined ? {} : { slugSuffix: options.slugSuffix }),
+  });
+  app.use("/api/forms", createFormsRouter({ service: formsService, env, store, now }));
+  app.use(
+    "/api/forms",
+    createResponsesRouter({
+      service: createResponsesService(createPrismaResponsesRepository(prisma), {
+        ...(options.exportLimitBytes === undefined ? {} : { exportLimitBytes: options.exportLimitBytes }),
+      }),
+      env,
+      store,
+      now,
+    }),
+  );
+  app.use(
+    "/api/public/forms",
+    createPublicFormsRouter({
+      service: createPublicFormsService(createPrismaPublicFormsRepository(prisma)),
+      rateLimits: options.publicRateLimits ?? {},
+    }),
   );
 
   // An unknown /api path is a JSON 404 and never falls back to the SPA.

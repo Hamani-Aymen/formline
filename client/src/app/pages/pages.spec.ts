@@ -9,7 +9,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { routes } from "../app.routes";
 import { authInterceptor } from "../auth/auth.interceptor";
 import { AuthService } from "../auth/auth.service";
-import { DashboardPage } from "./dashboard.page";
+import { DashboardPage } from "../dashboard/dashboard.page";
 import { DEMO_EMAIL, DEMO_PASSWORD, LoginPage } from "./login.page";
 import { RegisterPage } from "./register.page";
 
@@ -53,7 +53,7 @@ afterEach(() => {
 });
 
 describe("routes", () => {
-  it.each(["login", "register", "dashboard"])(
+  it.each(["login", "register", "dashboard", "forms/:id/edit", "forms/:id/responses", "f/:slug"])(
     "gives /%s a page title",
     (path) => {
       configure();
@@ -493,6 +493,7 @@ describe("DashboardPage logout", () => {
       .spyOn(TestBed.inject(Router), "navigateByUrl")
       .mockResolvedValue(true);
     const fixture = TestBed.createComponent(DashboardPage);
+    ctrl.expectOne("/api/forms").flush({ forms: [] });
 
     const done = fixture.componentInstance.logout();
     ctrl
@@ -514,6 +515,7 @@ describe("DashboardPage logout", () => {
         .spyOn(TestBed.inject(Router), "navigateByUrl")
         .mockResolvedValue(true);
       const fixture = TestBed.createComponent(DashboardPage);
+      ctrl.expectOne("/api/forms").flush({ forms: [] });
       fixture.detectChanges();
 
       const done = fixture.componentInstance.logout();

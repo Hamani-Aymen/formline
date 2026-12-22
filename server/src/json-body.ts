@@ -32,8 +32,9 @@ export function mapParserError(err: unknown): unknown {
   }
 }
 
-export function authJsonParser(): RequestHandler {
-  const parser = express.json({ limit: AUTH_BODY_LIMIT });
+/** JSON body parser with a byte limit; parser errors become the same `ApiError`s as on auth routes. */
+export function jsonParser(limit: string | number): RequestHandler {
+  const parser = express.json({ limit });
   return (req: Request, res: Response, next: NextFunction): void => {
     parser(req, res, (err?: unknown) => {
       if (err === undefined || err === null) {
@@ -43,4 +44,8 @@ export function authJsonParser(): RequestHandler {
       next(mapParserError(err));
     });
   };
+}
+
+export function authJsonParser(): RequestHandler {
+  return jsonParser(AUTH_BODY_LIMIT);
 }

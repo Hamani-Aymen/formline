@@ -49,9 +49,9 @@ export default tseslint.config(
           paths: [
             ...AUTH_PATHS,
             { name: "express", message: "Services and rules know nothing about HTTP." },
-            { name: "../api-error.js", message: "Services return results; the route layer builds the ApiError." },
           ],
-          patterns: [{ group: PERSISTENCE_PATTERNS, message: "Services use repository interfaces, not Prisma." }],
+          patterns: [
+            { group: ["**/api-error.js"], message: "Services return results; the route layer builds the ApiError." },{ group: PERSISTENCE_PATTERNS, message: "Services use repository interfaces, not Prisma." }],
         },
       ],
     },
@@ -65,6 +65,73 @@ export default tseslint.config(
         {
           paths: AUTH_PATHS,
           patterns: [{ group: PERSISTENCE_PATTERNS, message: "Routes call the auth service, not Prisma." }],
+        },
+      ],
+    },
+  },
+  // Forms, public forms and responses (docs/ai/M2-M3-plan.md, section 3). Same split as auth:
+  // routes are HTTP only, services hold the rules, repositories are the only Prisma users, and
+  // pure modules know nothing about any of them.
+  {
+    files: ["src/forms/routes.ts", "src/public-forms/routes.ts", "src/responses/routes.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          patterns: [
+            { group: PERSISTENCE_PATTERNS, message: "Routes call a service, not Prisma." },
+            { group: ["**/*.repository.js"], message: "Routes call a service, not a repository." },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: ["src/forms/forms.service.ts", "src/public-forms/public-forms.service.ts", "src/responses/responses.service.ts"],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            { name: "express", message: "Services know nothing about HTTP." },
+          ],
+          patterns: [
+            { group: ["**/api-error.js"], message: "Services return results; the route layer builds the ApiError." },
+            { group: PERSISTENCE_PATTERNS, message: "Services use repository interfaces, not Prisma." },
+            { group: ["**/*.repository.js"], allowTypeImports: true, message: "Services depend on a repository's interface only (type import)." },
+          ],
+        },
+      ],
+    },
+  },
+  {
+    files: [
+      "src/field-types.ts",
+      "src/field-snapshot.ts",
+      "src/limits.ts",
+      "src/text.ts",
+      "src/forms/slug.ts",
+      "src/forms/publish-checks.ts",
+      "src/forms/schemas.ts",
+      "src/forms/types.ts",
+      "src/public-forms/answer-validation.ts",
+      "src/public-forms/schemas.ts",
+      "src/public-forms/types.ts",
+      "src/responses/columns.ts",
+      "src/responses/csv.ts",
+    ],
+    rules: {
+      "@typescript-eslint/no-restricted-imports": [
+        "error",
+        {
+          paths: [
+            { name: "express", message: "Pure modules know nothing about HTTP." },
+          ],
+          patterns: [
+            { group: ["**/api-error.js"], message: "Pure modules return values; the route layer builds the ApiError." },
+            { group: PERSISTENCE_PATTERNS, message: "Pure modules know nothing about persistence." },
+            { group: ["**/*.repository.js"], message: "Pure modules know nothing about repositories." },
+          ],
         },
       ],
     },
