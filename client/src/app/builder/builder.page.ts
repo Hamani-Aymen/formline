@@ -382,6 +382,8 @@ export class BuilderPage implements OnDestroy {
 
   private readonly queue = new SaveQueue(() => this.send());
   private timer: ReturnType<typeof setTimeout> | null = null;
+  /** Set when the page is torn down, so a request that was already out cannot save on its behalf. */
+  private destroyed = false;
   /** Counts edits, so a finished save can tell whether more typing happened while it ran. */
   private version = 0;
 
@@ -390,6 +392,7 @@ export class BuilderPage implements OnDestroy {
   }
 
   ngOnDestroy(): void {
+    this.destroyed = true;
     this.clearTimer();
     if (this.status() === "unsaved") {
       void this.queue.request();
@@ -633,9 +636,18 @@ export class BuilderPage implements OnDestroy {
     this.checkingSession.set(true);
     this.sessionNote.set(null);
     const result = await this.auth.verifySession();
+    // The user may have confirmed leaving while the check was out: nothing may be saved for a page that is gone.
+    if (this.destroyed || this.status() !== "session-expired") {
+      return;
+    }
     this.checkingSession.set(false);
-    switch (result) {
+    switch (result.kind) {
       case "active":
+        if (result.user.id !== this.auth.user()?.id) {
+          // Another account is signed in now (for example in another tab). The edits stay; nothing is sent.
+          this.sessionNote.set("A different account is signed in now. Sign in with the account that owns this form, then try again.");
+          return;
+        }
         this.retry();
         return;
       case "signed-out":

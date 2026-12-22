@@ -511,6 +511,30 @@ describe("BuilderPage", () => {
       ctrl.expectNone("/api/forms/f1");
     });
 
+    it("does not save when a different account is signed in now, and keeps the edits", async () => {
+      const { fixture, ctrl } = await expire();
+      query(fixture, '[data-testid="recheck-session"]').click();
+      ctrl.expectOne("/api/auth/me").flush({ user: { id: "u2", email: "b@example.com", name: "B" } });
+      await flushMicrotasks();
+      fixture.detectChanges();
+      expect(query(fixture, '[data-testid="session-note"]').textContent).toContain("A different account is signed in now");
+      expect(status(fixture)).toBe("Not saved");
+      expect(query(fixture, '[data-testid="session-expired"]')).toBeTruthy();
+      expect(query<HTMLInputElement>(fixture, "#form-title").value).toBe("Unsaved work");
+      ctrl.expectNone("/api/forms/f1");
+    });
+
+    it("sends nothing when the page was left while the session check was still out", async () => {
+      const { fixture, ctrl } = await expire();
+      query(fixture, '[data-testid="recheck-session"]').click();
+      const check = ctrl.expectOne("/api/auth/me");
+      // The leave guard asked, the user chose Leave anyway, and the page was destroyed.
+      fixture.destroy();
+      check.flush({ user: USER });
+      await flushMicrotasks();
+      ctrl.expectNone("/api/forms/f1");
+    });
+
     it("saves the kept edits once the session works again, and the redirect stays off", async () => {
       const { fixture, ctrl, navigate } = await expire();
       query(fixture, '[data-testid="recheck-session"]').click();
