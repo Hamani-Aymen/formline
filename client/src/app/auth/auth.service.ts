@@ -9,8 +9,8 @@ export const SKIP_SIGNED_OUT_REDIRECT = new HttpContextToken<boolean>(() => fals
 /** The startup `/me` call is abandoned after this long so the app always finishes bootstrapping. */
 export const STARTUP_TIMEOUT_MS = 8000;
 
-/** The answer to `verifySession`: the session works, it ended, or the server could not be asked. */
-export type SessionCheck = "active" | "signed-out" | "unreachable";
+/** The answer to `verifySession`: the session works (and for whom), it ended, or the server could not be asked. */
+export type SessionCheck = { kind: "active"; user: ApiUser } | { kind: "signed-out" } | { kind: "unreachable" };
 
 interface UserResponse {
   user: ApiUser;
@@ -83,10 +83,12 @@ export class AuthService {
    */
   async verifySession(): Promise<SessionCheck> {
     try {
-      await firstValueFrom(this.http.get<UserResponse>("/api/auth/me", { context: NO_REDIRECT }).pipe(timeout(STARTUP_TIMEOUT_MS)));
-      return "active";
+      const response = await firstValueFrom(
+        this.http.get<UserResponse>("/api/auth/me", { context: NO_REDIRECT }).pipe(timeout(STARTUP_TIMEOUT_MS)),
+      );
+      return { kind: "active", user: response.user };
     } catch (error) {
-      return error instanceof HttpErrorResponse && error.status === 401 ? "signed-out" : "unreachable";
+      return error instanceof HttpErrorResponse && error.status === 401 ? { kind: "signed-out" } : { kind: "unreachable" };
     }
   }
 
