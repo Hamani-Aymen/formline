@@ -5,7 +5,7 @@ import { ActivatedRoute, convertToParamMap, provideRouter } from "@angular/route
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { authInterceptor } from "../auth/auth.interceptor";
 import { DRAFT_LINK_NOTE, type Form } from "../forms/form-types";
-import { EXPORT_TOO_LARGE_MESSAGE, ResponsesPageComponent } from "./responses.page";
+import { BLOB_URL_LIFETIME_MS, EXPORT_TOO_LARGE_MESSAGE, ResponsesPageComponent } from "./responses.page";
 import type { ResponsesPage } from "./responses-table";
 
 const FORM: Form = {
@@ -144,9 +144,21 @@ describe("ResponsesPageComponent", () => {
       const revoke = vi.fn();
       URL.revokeObjectURL = revoke;
       const names: string[] = [];
+      const attachedWhenClicked: boolean[] = [];
       vi.spyOn(HTMLAnchorElement.prototype, "click").mockImplementation(function (this: HTMLAnchorElement) {
         names.push(`${this.download}|${this.href}`);
+        attachedWhenClicked.push(this.isConnected);
       });
+      // Capture the deferred revoke instead of waiting for it; everything else keeps its real timer.
+      const realSetTimeout = globalThis.setTimeout;
+      const revokeLater: (() => void)[] = [];
+      vi.spyOn(globalThis, "setTimeout").mockImplementation(((handler: () => void, delay?: number) => {
+        if (delay === BLOB_URL_LIFETIME_MS) {
+          revokeLater.push(handler);
+          return 0;
+        }
+        return realSetTimeout(handler, delay);
+      }) as typeof setTimeout);
 
       query(fixture, "export-csv").click();
       fixture.detectChanges();
@@ -155,7 +167,13 @@ describe("ResponsesPageComponent", () => {
       await settle(fixture);
 
       expect(names).toEqual(["survey-responses.csv|blob:csv"]);
+      expect(attachedWhenClicked).toEqual([true]);
+      expect(document.querySelector("a[download]")).toBeNull();
       expect(created).toHaveLength(1);
+      // The link is still valid right after the click, and revoked only once its lifetime is over.
+      expect(revoke).not.toHaveBeenCalled();
+      expect(revokeLater).toHaveLength(1);
+      revokeLater[0]?.();
       expect(revoke).toHaveBeenCalledWith("blob:csv");
       expect(root(fixture).querySelector('[data-testid="export-error"]')).toBeNull();
       expect(query<HTMLButtonElement>(fixture, "export-csv").disabled).toBe(false);

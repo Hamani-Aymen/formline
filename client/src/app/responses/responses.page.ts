@@ -11,14 +11,22 @@ import { formatCell, isNumericColumn, pageCount, type CellValue, type ResponseCo
 export const RESPONSES_PAGE_SIZE = 25;
 export const EXPORT_TOO_LARGE_MESSAGE = "This form has too many responses to export as one file.";
 
+/** How long the download link stays valid. Revoking it at once can cancel a download the browser has not started reading. */
+export const BLOB_URL_LIFETIME_MS = 30_000;
+
 /** Hands a downloaded file to the browser under the given name. */
 function saveFile(blob: Blob, fileName: string): void {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
   link.href = url;
   link.download = fileName;
+  link.style.display = "none";
+  document.body.appendChild(link);
   link.click();
-  URL.revokeObjectURL(url);
+  link.remove();
+  setTimeout(() => {
+    URL.revokeObjectURL(url);
+  }, BLOB_URL_LIFETIME_MS);
 }
 
 type Load = { kind: "loading" } | { kind: "missing" } | { kind: "failed" } | { kind: "ready" };
