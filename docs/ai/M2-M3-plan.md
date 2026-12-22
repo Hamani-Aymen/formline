@@ -148,7 +148,7 @@ Each slice lands its API, UI where it has UI, tests and a verification-doc updat
 ### Slice B: Builder UI (Milestone 2, client)
 
 - Route `/forms/:id/edit` behind the auth guard. Inline title and description, `+ Add block` and `/` menu for all nine types, per-block label, placeholder, options editor, Required, reorder (up and down buttons first; drag-and-drop only if the owner asks), duplicate and delete block, thank-you editor, top bar (Save status, Preview, Publish or Unpublish, Copy public link when published). Canonical forms show no Unpublish or Delete.
-- Pure logic with unit tests: form state reducer, block operations, slash-menu filtering, client-side mirror of the publish checks (P7), the one-save-in-flight queue and the merge of server-assigned field ids into local state without overwriting newer typing (P10). A `413` shows a clear message (P2). One conflict state for `FORM_CONFLICT` that keeps the local edits visible and asks for a reload (P12). An invalid edit on a published form stays local with an explanation (P7).
+- Pure logic with unit tests: form state reducer, block operations, slash-menu filtering, client-side mirror of the publish checks (P7), the one-save-in-flight queue and the merge of server-assigned field ids into local state without overwriting newer typing (P10). A `413` shows a clear message (P2). One conflict state for `FORM_CONFLICT` that keeps the local edits visible and asks for a reload (P12). A `409` can also follow a save whose response was lost (the server saved, the client retried with the old `updatedAt`), so the message must not claim that another person edited the form. An invalid edit on a published form stays local with an explanation (P7).
 
 ### Slice C: Public and responses API (Milestone 3, server)
 
@@ -156,7 +156,7 @@ Each slice lands its API, UI where it has UI, tests and a verification-doc updat
 - `POST …/submissions`: one transaction, a single statement that resolves the slug to its form and takes `FOR SHARE` on the form row (a form deleted in between yields `404`), re-check `PUBLISHED`, load fields once, validate with `answer-validation.ts`, store answers and `fieldsSnapshot` from that same in-memory definition (`options` as JSON `null` when absent).
 - Responses list and CSV for the owner (`404` for missing, malformed and another user's form). The CSV is built in memory in this milestone; streaming is not planned (note for the owner: a form with very many responses makes the export large).
 - `columns.ts` and `csv.ts` with unit tests for column identity `(fieldId, snapshot label)`, historical ordering, duplicate-label suffixes, quoting and the P6 and P14 rules.
-- Public rate limiters added next to the auth ones (`RateLimitOptions` extended for tests).
+- Public rate limiters added next to the auth ones (`RateLimitOptions` extended for tests). They run **before** the body parser, as in `auth/routes.ts`, so a rate-limited visitor cannot make the server parse a 2 MiB body; a test covers the order.
 - Tests: required, invalid email, draft rejection, wrong types, unknown keys, snapshot immutability after field edit and delete, CSV content, pagination, ownership, the interaction of `PUT` and submission locks, `403` for a public `POST` without `Origin`, publish refused for a form whose worst-case submission exceeds the public limit and `413` above it (P2). No test or verification entry claims idempotency (P15).
 
 ### Slice D: Public page, Dashboard, Responses page (Milestone 3, client)
